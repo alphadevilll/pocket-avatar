@@ -115,8 +115,17 @@ Pocket Avatar is the face, the voice and the ears. The thinking is yours to choo
 
 - **On your own computer:** [Ollama](https://ollama.com), LM Studio, llama.cpp: `openAI({ url, model })`
 - **Any service** that speaks the OpenAI format, such as OpenRouter. Do not put a key into a public page; use the next one
-- **A small server of your own:** [`brain/worker.mjs`](brain/worker.mjs) runs on Cloudflare, keeps the key off the page, and answers with Gemma 4 unless you say otherwise: `server(url)`
+- **A small server of your own:** [`brain/worker.mjs`](brain/worker.mjs) runs on Cloudflare, keeps the key off the page, and answers with Gemma 4 unless you say otherwise; when a model is busy the next one takes over: `server(url)`
 - **Your own function:** `brain: async (said, past) => 'an answer'`
+
+**A personality** is a few sentences, for each avatar its own. The app has a tab for it; in code it goes to the brain:
+
+```js
+const role = 'You are Captain Brine, a grumpy pirate who secretly loves knitting. You call everybody deckhand.';
+brain: openAI({ url, model, name: 'Mara', role }); // or server(url, { name: 'Mara', role })
+```
+
+Whatever is written there, the rules around it keep the avatar kind to the person in front of it, who may be a child.
 
 ## How it works
 

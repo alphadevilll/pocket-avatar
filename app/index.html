@@ -35,6 +35,7 @@
       <div class="steps" role="tablist" aria-label="Steps">
         <button role="tab" id="t-face" aria-controls="face" aria-selected="true">Person</button>
         <button role="tab" id="t-voice" aria-controls="voice" aria-selected="false" tabindex="-1">Voice</button>
+        <button role="tab" id="t-soul" aria-controls="soul" aria-selected="false" tabindex="-1">Personality</button>
         <button role="tab" id="t-talk" aria-controls="talk" aria-selected="false" tabindex="-1">Say</button>
       </div>
       <div id="scroll">
@@ -87,6 +88,26 @@
             made; the copy is kept in this browser until you delete it. The first time it loads another 75 MB, so better on Wi-Fi.
           </p>
         </section>
+        <section id="soul" role="tabpanel" aria-labelledby="t-soul" hidden>
+          <div id="soul-top">
+            <h2 id="soul-who">Who is Mara?</h2>
+            <button id="role-go">Save &amp; say hi</button>
+          </div>
+          <label id="soul-name" hidden>Name <input id="called" maxlength="24" autocomplete="off" placeholder="Me" /></label>
+          <textarea
+            id="role"
+            rows="4"
+            maxlength="600"
+            aria-labelledby="soul-who"
+            placeholder="You are a grumpy pirate who secretly loves knitting. You call everybody deckhand."
+          ></textarea>
+          <div class="chips" id="roles" aria-label="Ideas"></div>
+          <button class="wide" id="role-no" hidden>Back to normal</button>
+          <p class="small">
+            Everybody can have their own, the ready-made people and yours. It is kept in this browser and used when you talk to them. It
+            goes along with your words to the language model chosen under Answers, so leave out anything private.
+          </p>
+        </section>
         <section id="talk" role="tabpanel" aria-labelledby="t-talk" hidden>
           <form>
             <textarea id="text" rows="3" maxlength="400" aria-label="What it should say" placeholder="Type what it should say"></textarea
@@ -115,12 +136,12 @@
             making another one.
           </p>
           <p>
-            <b>What is sent:</b> only in a live talk, the words you say, as text, because the answers come from the language model chosen
-            under Answers. If that one runs on this computer, they stay here too.
+            <b>What is sent:</b> only in a live talk, the words you say, as text, and the personality you wrote for whoever you talk to,
+            because the answers come from the language model chosen under Answers. If that one runs on this computer, they stay here too.
           </p>
           <p>
-            <b>What is kept:</b> your people and copied voices, in this browser only, until you delete them. Whoever uses this browser can
-            see them.
+            <b>What is kept:</b> your people, their personalities and copied voices, in this browser only, until you delete them. Whoever
+            uses this browser can see them.
           </p>
           <button type="button" id="all-gone">Delete everything of mine</button>
         </details>

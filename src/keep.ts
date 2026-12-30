@@ -5,7 +5,9 @@ import keep_worker_ from './keep.worker.ts?worker&url';
 import type { Keep, Kept, Made } from './keep.worker';
 export type { Made } from './keep.worker';
 /** small: a little picture for the list, as a data address. voice: what they spoke with last. made: their face is kept too. */
-export type Person = { id: string; name: string; small: string; voice?: string; at: number; made: number };
+export type Person = { id: string; name: string; small: string; voice?: string; at: number; made: number } & Role;
+/** Who somebody is, in the visitor's words, and how they say hello as that. */
+export type Role = { role?: string; hi?: string };
 /** A copied voice: what the voice model heard in the recording. The recording itself is not kept. */
 export type Voice = { id: string; name: string; at: number };
 type Whole = { person: Person; photo?: Blob; made?: unknown };

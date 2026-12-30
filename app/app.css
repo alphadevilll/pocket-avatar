@@ -252,9 +252,8 @@ h3 {
 }
 .steps {
   flex: none;
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 4px;
+  display: flex;
+  gap: 2px;
   padding: 4px;
   margin-bottom: 14px;
   border-radius: 99px;
@@ -276,6 +275,7 @@ button:disabled {
   cursor: default;
 }
 .steps button {
+  flex: 1 1 auto;
   border: 0;
   background: none;
   min-height: 44px;
@@ -910,4 +910,92 @@ summary svg {
   #made-by {
     right: 56px;
   }
+}
+
+/* who somebody is */
+#roles {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  margin: 0 -16px 12px;
+  padding: 0 16px;
+  scrollbar-width: none;
+}
+#roles::-webkit-scrollbar {
+  display: none;
+}
+#roles button {
+  flex: none;
+  font-weight: 500;
+  font-size: 15px;
+}
+#soul-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+#soul-top h2 {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+#role-go {
+  width: auto;
+  flex: none;
+  min-height: 44px;
+  margin: 0;
+  padding: 0 16px;
+  font-size: 15px;
+  background: none;
+  border-color: var(--accent);
+  color: var(--accent);
+}
+#role-go:disabled {
+  opacity: 0.5;
+}
+#role {
+  display: block;
+  width: 100%;
+  margin-bottom: 12px;
+  line-height: 1.45;
+}
+#soul .wide + .wide {
+  margin-top: 10px;
+}
+#soul-name {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+#soul-name[hidden] {
+  display: none;
+}
+#called {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: #0b0e17;
+  color: var(--ink);
+  font: inherit;
+  font-size: 16px;
+}
+#people button[data-role] {
+  position: relative;
+}
+#people [data-role]::before {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  top: 8px;
+  right: 8px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2px solid #10131c;
 }

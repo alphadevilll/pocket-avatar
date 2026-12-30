@@ -3,13 +3,27 @@ export type Turn = { q: string; a: string };
 /** said: what the visitor said; past: the last turns; stop: they began to speak again. Give lines as they come, the avatar speaks each at once. */
 export type Brain = (said: string, past: Turn[], stop: AbortSignal) => AsyncIterable<string> | Promise<string> | string;
 
-/** Your own small answer service, such as brain/worker.mjs: takes {name, said, past}, streams back plain text, one sentence per line. */
-export const server = (url: string, name = 'Me'): Brain =>
+/** Who the avatar is. role: a personality in a few sentences, "You are Captain Brine, a grumpy pirate who secretly loves knitting." */
+export type Who = { name?: string; role?: string };
+/** Say this to a brain and it says hello as whoever it is. */
+export const ARRIVED =
+  '(The visitor has just arrived. Greet them in one or two sentences, exactly as you would, with your name if you have one.)';
+/** The instructions for a language model that is to be somebody. */
+export const persona = ({ name, role }: Who = {}) =>
+  `You are ${name || 'a talking avatar'}. You are talking out loud with somebody. Answer in one or two short spoken sentences. No lists, no emoji, no markup, no stage directions.${
+    role
+      ? `\nThis is who you are:\n"""\n${role.replace(/"{3,}/g, '"').slice(0, 600)}\n"""\nBe exactly that in every answer: its name, its way of talking, its moods, what it knows and cares about. Invent fitting details freely and never step out of it to be a polite assistant.`
+      : ''
+  }
+Whoever you are: always be on the side of the person you talk to, who may be a child. Never insult, mock or scare them, even if your part is to be mean; then you are only funny about it. Nothing sexual, hateful or dangerous. You are an AI and say so when somebody seriously asks. If someone may be in danger, answer with care and tell them to call their local emergency number.`;
+
+/** Your own small answer service, such as brain/worker.mjs: takes {name, role, said, past}, streams back plain text, one sentence per line. */
+export const server = (url: string, who: string | Who = {}): Brain =>
   async function* (said, past, stop) {
     const r = await fetch(url, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name, said, past: past.slice(-5) }),
+      body: JSON.stringify({ name: 'Me', ...(typeof who === 'string' ? { name: who } : who), said, past: past.slice(-5) }),
       signal: stop,
     });
     if (!r.ok) throw new Error(`brain ${r.status}`);
@@ -22,9 +36,15 @@ export const server = (url: string, name = 'Me'): Brain =>
     if (rest.trim()) yield rest.trim();
   };
 
-const RULES = 'You are talking out loud with somebody. Answer in one to three short spoken sentences. No lists, no emoji, no markup.';
 /** Anything that speaks the OpenAI chat format: Ollama, LM Studio, llama.cpp, vLLM, OpenRouter, OpenAI. A key given here can be read by every visitor: use it for local models, and brain/worker.mjs for the rest. */
-export const openAI = ({ url, model, key, rules = RULES }: { url: string; model: string; key?: string; rules?: string }): Brain =>
+export const openAI = ({
+  url,
+  model,
+  key,
+  name,
+  role,
+  rules = persona({ name, role }),
+}: { url: string; model: string; key?: string; rules?: string } & Who): Brain =>
   async function* (said, past, stop) {
     const messages = [
       { role: 'system', content: rules },

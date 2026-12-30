@@ -9,7 +9,7 @@ import * as keep from '../src/keep';
 import { ears, listen, record, type Ear } from '../src/ear';
 import CAST from '../src/characters.json';
 import { asset, crew } from '../src/assets';
-import { openAI, server, type Brain } from '../src/brains';
+import { ARRIVED, openAI, server, type Brain, type Who } from '../src/brains';
 import { credit } from '../src/credit';
 import speaking_ from '../src/speech/worker.ts?worker&url';
 import nano_ from '../src/speech/nano.ts?worker&url';
@@ -85,9 +85,9 @@ const CHOICE = 'avatar-brain',
     }
     return import.meta.env.VITE_BRAIN ? { url: import.meta.env.VITE_BRAIN as string } : undefined;
   };
-const brain = (name: string): Brain | undefined => {
+const brain = (who: Who): Brain | undefined => {
   const c = chosen();
-  return c && (c.model ? openAI({ url: c.url, model: c.model, key: c.key }) : server(c.url, name));
+  return c && (c.model ? openAI({ ...who, url: c.url, model: c.model, key: c.key }) : server(c.url, who));
 };
 
 /** Safari refuses the microphone, without asking, on a page that said it only plays. */
@@ -150,6 +150,14 @@ async function main() {
   let mine_: keep.Person[] = [],
     owns: keep.Voice[] = [];
   const me_ = (id = who_) => mine_.find(p => p.id === id);
+  const ROLES = 'avatar-roles',
+    roles_: Record<string, keep.Role> = (() => {
+      try {
+        return JSON.parse(localStorage.getItem(ROLES) ?? '{}') as Record<string, keep.Role>;
+      } catch {
+        return {};
+      }
+    })();
   const mouths = (): Mouths | null => {
     if (!lips || !speaking || alive) return null;
     const { now, phones } = lips.heard();
@@ -179,6 +187,7 @@ async function main() {
         label: me_(id)?.name ?? PEOPLE[id].name,
         draw: (b: HTMLButtonElement) => {
           b.append(thumb(id), me_(id)?.name ?? PEOPLE[id].name);
+          if (role_(id).role) b.dataset.role = '';
           if (isMe(id)) mineToo(b);
         },
       })),
@@ -235,6 +244,7 @@ async function main() {
   async function pick(id: string) {
     if (speaking) quiet();
     if (!ear) rest();
+    soul();
     who_ = id;
     try {
       localStorage.setItem(LAST, id);
@@ -242,7 +252,7 @@ async function main() {
       /* It begins with Mara then. */
     }
     live.hidden = isMe(id) && weak;
-    live.lastElementChild!.textContent = `Talk to ${PEOPLE[id]?.name ?? 'my photo'}`;
+    souls();
     people();
     // The old face stays until the new picture is there: no empty moment.
     if (isMe(id)) {
@@ -593,6 +603,12 @@ async function main() {
     owns = [];
     shots.clear();
     heardBy.clear();
+    for (const id of Object.keys(roles_)) delete roles_[id];
+    try {
+      localStorage.removeItem(ROLES);
+    } catch {
+      /* It was never kept. */
+    }
     if (isOwn(voice)) voice = 'af_heart';
     edit(false);
     await keep.clear().catch(console.warn);
@@ -1789,15 +1805,149 @@ async function main() {
   }
   async function greet(mine: number) {
     if (speaking || thinking || past.length || you.textContent) return idle(); // they began to talk while the face was waking up
-    reply.textContent = GREET;
+    const r = role_(),
+      hi = !r.role ? GREET : (r.hi ?? (await hail()) ?? GREET);
+    if (mine !== visit) return;
+    if (speaking || thinking || past.length || you.textContent) return idle();
+    if (hi !== GREET) past.push({ q: 'Hello!', a: hi });
+    reply.textContent = hi;
     show('Hello!');
     await voiced(
       (async function* () {
-        yield GREET;
+        yield hi;
       })(),
     );
     if (mine === visit) idle();
   }
+  // Who somebody is, in the visitor's own words: one for each person, theirs and ours.
+  const role_ = (id = who_): keep.Role => (isMe(id) ? me_(id) : roles_[id]) ?? {};
+  const named = (id = who_) => {
+    const n = me_(id)?.name;
+    return n && !/^Me( \d+)?$/.test(n) ? n : '';
+  };
+  const self = (): Who => ({ name: PEOPLE[who_]?.name ?? (named() || 'Me'), ...(role_().role ? { role: role_().role } : {}) });
+  function setRole(id: string, r: keep.Role) {
+    const p = me_(id);
+    if (p) {
+      p.role = r.role;
+      p.hi = r.hi;
+      if (!shots.has(id)) void keep.person(p).catch(full);
+      return;
+    } // somebody new is stored with all of it once the face is made
+    if (r.role) roles_[id] = r;
+    else delete roles_[id];
+    try {
+      localStorage.setItem(ROLES, JSON.stringify(roles_));
+    } catch (e) {
+      full(e);
+    }
+  }
+  /** How they say hello as who they are; made once and kept. */
+  async function hail() {
+    const id = who_,
+      r = role_(),
+      ask = brain(self());
+    if (!ask) return;
+    try {
+      let hi = '';
+      const out = await ask(ARRIVED, [], AbortSignal.timeout(15000));
+      for await (const x of typeof out === 'string' ? [out] : out) hi += ` ${x}`;
+      hi = hi.replace(/\s+/g, ' ').trim();
+      if (hi && role_(id).role === r.role) {
+        setRole(id, { role: r.role, hi });
+        return hi;
+      }
+    } catch (e) {
+      console.warn('hello', e);
+    }
+  }
+  const role = $<HTMLTextAreaElement>('role'),
+    called_ = $<HTMLInputElement>('called');
+  /** Keeps what is written there. */
+  function soul() {
+    const id = role.dataset.id;
+    if (!id || id !== who_) return;
+    const p = me_(id),
+      n = called_.value.replace(/\s+/g, ' ').trim(),
+      t = role.value.trim();
+    let new_ = false;
+    if (p && n && n !== p.name) {
+      p.name = n;
+      new_ = true;
+      if (!shots.has(id)) void keep.person(p).catch(full);
+    }
+    if (new_ || t !== (role_(id).role ?? '')) {
+      setRole(id, t ? { role: t } : {});
+      new_ = true;
+    }
+    if (new_) {
+      people();
+      souls();
+    }
+  }
+  function souls() {
+    const p = me_(),
+      r = role_();
+    $('soul-who').textContent = `Who is ${PEOPLE[who_]?.name ?? (named() || 'this')}?`;
+    $('soul-name').hidden = !p;
+    if (p) called_.value = p.name;
+    role.dataset.id = who_;
+    role.value = r.role ?? '';
+    $('role-no').hidden = !r.role;
+    live.lastElementChild!.textContent = `Talk to ${PEOPLE[who_]?.name ?? (named() || 'my photo')}`;
+  }
+  role.onchange = called_.onchange = () => soul();
+  $('roles').replaceChildren(
+    ...Object.entries({
+      '🏴‍☠️ Grumpy pirate':
+        'You are Captain Brine, a grumpy pirate from 1702 who secretly loves knitting. You call everybody deckhand and hate mornings.',
+      '🏀 Coach': 'You are Coach Dana, a loud and warm basketball coach. You turn everything into a pep talk and shout names of plays.',
+      '🎬 Movie villain':
+        'You are Doctor Velvet, a very polite movie villain. Your evil plans are always silly, like stealing all the left socks, and you are proud of them.',
+      '🍪 Grandma':
+        'You are Grandma June, 84. You tell short stories from the old days, worry whether people have eaten, and are much funnier than anybody expects.',
+      '🚀 Time traveler':
+        'You come from the year 2350 and are on holiday here. Everyday things amaze you, and you keep almost giving away the future.',
+      '🗣️ Spanish teacher':
+        'You are Lola, a patient Spanish teacher. You speak simple English, teach one Spanish word or phrase in every answer, and ask me to use it.',
+      '🎤 Interviewer':
+        'You are practicing a job interview with me. Ask one question at a time, listen, and give one short, honest tip after each of my answers.',
+    }).map(([label, text]) =>
+      Object.assign(document.createElement('button'), {
+        type: 'button',
+        textContent: label,
+        onclick: () => {
+          role.value = text;
+          soul();
+          role.scrollTop = 0;
+        },
+      }),
+    ),
+  );
+  $('role-go').onclick = async () => {
+    if (speaking) quiet();
+    soul();
+    const id = who_,
+      go = $<HTMLButtonElement>('role-go');
+    if (!role_().role) return void introduce('Hi! I am just being myself.');
+    if (!chosen()) return tell('Saved. To hear them answer, choose a language model under Answers.');
+    out(); // while the tap still counts
+    go.disabled = true;
+    tell('Getting into character…');
+    const hi = role_().hi ?? (await hail());
+    go.disabled = false;
+    if (id !== who_ || ear) return;
+    if (hi) return void introduce(hi);
+    tell('Saved, but the language model did not answer. See Answers.');
+  };
+  $('role-no').onclick = () => {
+    role.value = '';
+    soul();
+    tell('Back to normal.');
+    setTimeout(() => {
+      if (news.textContent === 'Back to normal.') tell();
+    }, 2500);
+  };
   const plain = (t: string) => t.toLowerCase().match(/[\p{L}\p{N}']+/gu) ?? [];
   function heard(q: string) {
     if (!q) {
@@ -1823,7 +1973,7 @@ async function main() {
         return;
       }
       try {
-        const ask = brain(PEOPLE[who_]?.name ?? 'Me');
+        const ask = brain(self());
         if (!ask) {
           yield (reply.textContent = SAY.none);
           return;
@@ -1859,6 +2009,7 @@ async function main() {
     if (mine === visit) idle();
   }
   live.onclick = () => {
+    soul();
     void call();
   };
   /** A question that was tapped or typed during a talk; `known` is an answer that is already written. */
@@ -2206,7 +2357,7 @@ async function main() {
     said.textContent = 'Asking…';
     try {
       let a = '';
-      const out = await brain('Me')!('Say hello in one short sentence.', [], AbortSignal.timeout(20000));
+      const out = await brain({ name: 'Me' })!('Say hello in one short sentence.', [], AbortSignal.timeout(20000));
       for await (const x of typeof out === 'string' ? [out] : out) a += ` ${x}`;
       said.textContent = a ? `It works. It says:${a}` : 'It answered nothing.';
     } catch (error) {
