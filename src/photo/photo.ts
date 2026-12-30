@@ -1,0 +1,520 @@
+// A photo and a voice become a talking video, on the visitor's own device. The face is animated by ampixa-talkinghead (Ampixa,
+// Apache-2.0, derived from Ditto and LivePortrait; see THIRD_PARTY.md): their networks, their weights, their planning code.
+// Adapted from their browser/web/engine.js. Changed: no WebAssembly stack switching; the 3D convolutions of two networks are stored as
+// equal 2D ones, half precision , which Safari needs and all browsers like; networks leave the memory after use.
+import nets_worker_ from './nets.worker.ts?worker&url';
+import { FaceLandmarker, FilesetResolver, ImageSegmenter } from '@mediapipe/tasks-vision';
+import { looks, type Pack, type Told } from './light';
+import {
+  about,
+  file,
+  FILES,
+  FOR_ONE,
+  FOR_PHOTOS,
+  FIRM,
+  HZ,
+  load,
+  NAMES,
+  PY,
+  RUN,
+  type Feeds,
+  type Maps,
+  type Name,
+  type Own,
+  type Step,
+} from './files';
+import type { Do, Done } from './nets.worker';
+import type { Made } from '../keep.worker';
+import { Mouth } from './mouth';
+import { asset, crew, runtime } from '../assets';
+export type { Step } from './files';
+
+/** The light painter opens the mouth less far than the big network; asked for a fifth more, both open it equally far (measured on films). */
+const WIDE = 1.2;
+
+/** Maps kept in 8 bits a value, each layer with its own range. */
+function wide(x: Uint8Array, low: number[], step: number[]) {
+  const y = new Float32Array(x.length),
+    n = x.length / low.length;
+  for (let l = 0, i = 0; l < low.length; l++) for (const end = i + n, a = low[l], b = step[l]; i < end; i++) y[i] = a + b * x[i];
+  return y;
+}
+export class PhotoAvatar {
+  readonly times: Record<string, number> = {};
+  /** Films with the light drawing network, to compare the two. */
+  soft = false;
+  /** Films with 50 pictures a second instead of 25, where the drawing is quick. */
+  fifty: boolean | number = false;
+  /** Films without the words "Made with AI" in the picture; whoever shows them says it elsewhere. */
+  bare = false;
+  firm?: number;
+  /** What it is waiting for; only for looking into problems. */
+  readonly busy = new Set<string>();
+  private async watch<T>(what: string, p: Promise<T>): Promise<T> {
+    this.busy.add(what);
+    try {
+      return await p;
+    } finally {
+      this.busy.delete(what);
+    }
+  }
+  private py: any;
+  private seen!: FaceLandmarker;
+  private kw: any;
+  private avatar: any;
+  private look?: ArrayBufferView;
+  private pic!: { rgb: Uint8Array; w: number; h: number };
+  private maps!: Maps;
+  constructor(private tell: (step: Step, share: number) => void = () => {}) {}
+
+  async load() {
+    const t = performance.now(),
+      all = NAMES.reduce((a, n) => a + FILES[n][1], 0) + RUN.reduce((a, f) => a + f[1], 0);
+    let sum = 0;
+    const got = (n: number) => {
+      sum += n;
+      this.tell('load', sum / all);
+    };
+    // The runtimes fetch their own files; they get the ones that are already here.
+    const held = new Map<string, Uint8Array>(),
+      fetch_ = window.fetch;
+    window.fetch = async (what, how) => {
+      const url = what instanceof Request ? what.url : String(what),
+        name = url.startsWith(runtime('pyodide')) || url.startsWith(runtime('vision')) ? url.split('/').at(-1)! : '',
+        b = held.get(name);
+      return b
+        ? new Response(b as Uint8Array<ArrayBuffer>, {
+            headers: {
+              'content-type': name.endsWith('.wasm')
+                ? 'application/wasm'
+                : name.endsWith('.json')
+                  ? 'application/json'
+                  : 'application/octet-stream',
+            },
+          })
+        : fetch_.call(window, what, how);
+    };
+    const python = (async () => {
+      for (const [f, size] of RUN)
+        held.set(f, await this.watch(f, load(runtime(f.startsWith('vision') ? 'vision' : 'pyodide') + f, size, got)));
+      const { loadPyodide } = await import(/* @vite-ignore */ `${runtime('pyodide')}pyodide.mjs`),
+        py: any = await this.watch('python', loadPyodide({ indexURL: runtime('pyodide') }));
+      await this.watch('packages', py.loadPackage(['numpy', 'opencv-python']));
+      await Promise.all(
+        PY.map(async f => {
+          const r = await fetch(asset(`photo/py/${f}`)),
+            to = `/home/pyodide/${f}`;
+          if (!r.ok) throw new Error(`load ${f}`);
+          const b = new Uint8Array(await r.arrayBuffer());
+          py.FS.mkdirTree(to.slice(0, to.lastIndexOf('/')));
+          py.FS.writeFile(to, b);
+        }),
+      );
+      return py;
+    })();
+    python.catch(() => {
+      /* it is thrown where it is awaited */
+    });
+    const small: Partial<Record<Name, Uint8Array>> = {};
+    try {
+      // First everything into the browser's store, one after the other: nothing big stays in the memory.
+      for (const n of NAMES) {
+        const b = await this.watch(n, file(n, got));
+        if (n === 'seen' || n === 'start' || n === 'start2') small[n] = b;
+      }
+      await python.catch(() => {
+        /* it is thrown below */
+      });
+      this.seen = await FaceLandmarker.createFromOptions(
+        await this.watch('mesh files', FilesetResolver.forVisionTasks(runtime('vision').replace(/\/$/, ''))),
+        { baseOptions: { modelAssetBuffer: small.seen!, delegate: 'CPU' }, runningMode: 'IMAGE', numFaces: 1 },
+      );
+      this.py = await python;
+    } finally {
+      window.fetch = fetch_;
+      held.clear();
+    }
+    (globalThis as any).thMesh = (rgb: Uint8Array, w: number, h: number) => this.mesh(rgb, w, h);
+    this.py = this.py.pyimport('photo_avatar');
+    this.kw = this.py.load_defaults(new TextDecoder().decode(small.start2), small.start);
+    this.times.load = performance.now() - t;
+  }
+
+  /** The networks think in a thread that is ended afterwards. */
+  private crew?: Worker;
+  private jobs = new Map<number, { ok(x: any): void; no(e: Error): void }>();
+  private last = 0;
+  private drawing = (_: number) => {};
+  private work(what: Record<string, unknown>): Promise<any> {
+    if (!this.crew) {
+      this.crew = crew(nets_worker_);
+      this.crew.onmessage = ({ data }: MessageEvent<Done>) => {
+        if ('pace' in data || 'light' in data) return;
+        if ('share' in data) return this.drawing(data.share);
+        const j = this.jobs.get(data.id);
+        this.jobs.delete(data.id);
+        if ('failed' in data) return j?.no(new Error(data.failed));
+        Object.assign(this.times, data.times);
+        j?.ok(data.out);
+      };
+      this.crew.onerror = e => this.home(new Error(e.message || 'worker'));
+    }
+    return this.watch(
+      'worker ' + ('net' in what ? what.net : Object.keys(what)[0]),
+      new Promise((ok, no) => {
+        const id = ++this.last;
+        this.jobs.set(id, { ok, no });
+        this.crew!.postMessage({ ...what, id } as Do);
+      }),
+    );
+  }
+  /** Gives back the memory of the networks while nothing waits for them; they come back when needed. */
+  free() {
+    if (!this.jobs.size) this.home();
+  }
+  private home(why = new DOMException('stopped', 'AbortError') as Error) {
+    this.crew?.terminate();
+    this.crew = undefined;
+    for (const j of this.jobs.values()) j.no(why);
+    this.jobs.clear();
+  }
+  /** Python asks, a network answers. */
+  private ask(net: Name, f: Feeds): Promise<Feeds> {
+    return this.work({ net, feeds: f });
+  }
+  private mesh(rgb: Uint8Array, w: number, h: number) {
+    const all = new Uint8ClampedArray(w * h * 4);
+    for (let i = 0, j = 0; j < all.length; i += 3, j += 4) {
+      all[j] = rgb[i];
+      all[j + 1] = rgb[i + 1];
+      all[j + 2] = rgb[i + 2];
+      all[j + 3] = 255;
+    }
+    const face = this.seen.detect(new ImageData(all, w, h)).faceLandmarks?.[0];
+    return face?.length ? new Float32Array(face.flatMap(p => [p.x, p.y, p.z])) : null;
+  }
+
+  /** Where the person is in the face picture (1024 x 1024 RGB), by Google's small selfie model; none if that does not work here. */
+  private async person(big: Uint8Array): Promise<{ of: Float32Array; w: number } | undefined> {
+    let s: ImageSegmenter | undefined;
+    try {
+      s = await ImageSegmenter.createFromOptions(await FilesetResolver.forVisionTasks(runtime('vision').replace(/\/$/, '')), {
+        baseOptions: { modelAssetBuffer: await file('cut', () => {}), delegate: 'CPU' },
+        runningMode: 'IMAGE',
+        outputConfidenceMasks: true,
+        outputCategoryMask: false,
+      });
+      const all = new ImageData(512, 512),
+        d = all.data;
+      for (let v = 0, j = 0; v < 512; v++)
+        for (let u = 0; u < 512; u++, j += 4) {
+          const o = (v * 2048 + u * 2) * 3;
+          for (let c = 0; c < 3; c++) d[j + c] = (big[o + c] + big[o + 3 + c] + big[o + 3072 + c] + big[o + 3075 + c]) / 4;
+          d[j + 3] = 255;
+        }
+      const m = s.segment(all).confidenceMasks!.at(-1)!,
+        of = m.getAsFloat32Array().slice(),
+        w = m.width;
+      m.close();
+      return { of, w };
+    } catch (e) {
+      console.warn('person', e);
+      return undefined;
+    } finally {
+      s?.close();
+    }
+  }
+
+  /** Learns a photo. Fails with 'face' if there is no clear face. */
+  async photo(from: Blob, own?: Own, open?: Blob, light = true, made?: Made) {
+    this.quick = false;
+    this.one = undefined;
+    const t = performance.now();
+    this.tell('face', 0);
+    const pixels = async (b: Blob) => {
+      const shot = await createImageBitmap(b, { colorSpaceConversion: 'none', premultiplyAlpha: 'none', imageOrientation: 'from-image' }),
+        c = new OffscreenCanvas(shot.width, shot.height),
+        g = c.getContext('2d')!;
+      g.drawImage(shot, 0, 0);
+      const { data } = g.getImageData(0, 0, c.width, c.height),
+        rgb = new Uint8Array(c.width * c.height * 3);
+      for (let i = 0, j = 0; i < data.length; i += 4, j += 3) {
+        rgb[j] = data[i];
+        rgb[j + 1] = data[i + 1];
+        rgb[j + 2] = data[i + 2];
+      }
+      return this.py.array(rgb, 'uint8', [c.height, c.width, 3]);
+    };
+    this.avatar?.destroy();
+    const first = await pixels(from);
+    try {
+      this.avatar = this.py.WebAvatar(first, this.kw);
+    } catch (e) {
+      this.avatar = undefined;
+      throw /face/.test(String(e)) ? new Error('face') : e;
+    }
+    this.from = this.known = undefined;
+    const fetched = async (names: readonly Name[]) => {
+      // into the browser's store, while the bar is there
+      const all = names.reduce((a, n) => a + about(n)[1], 0);
+      let sum = 0,
+        told = 0;
+      for (const n of names)
+        await file(n, b => {
+          sum += b;
+          if (sum / all - told > 0.02) this.tell('load', (told = sum / all));
+        });
+    };
+    if (own) {
+      // A ready-made person comes with everything already worked out.
+      const back = (o: Record<string, { data: number[]; shape: number[] }>): Feeds =>
+        Object.fromEntries(Object.entries(o).map(([k, v]) => [k, { data: Float32Array.from(v.data), shape: v.shape }]));
+      await fetched([own, `${own}_`, 'one', 'one_']);
+      const {
+        person: { a },
+        maps,
+        photos,
+      } = JSON.parse(new TextDecoder().decode(await file(own, () => {}))) as {
+        person: { a: Record<string, { data: number[]; shape: number[] }> };
+        maps: Record<string, [number, number, number[]?, number[]?]>;
+        photos: [number, number][];
+      };
+      const all = await file(`${own}_`, () => {}),
+        bytes = (o: number, n: number) => all.slice(o, o + n);
+      this.avatar.know(back(a));
+      this.avatar.teeth(); // how firmly the lips press, as when this person was read
+      this.from = undefined;
+      this.norms = undefined;
+      this.look = undefined;
+      const picture = async ([o, n]: [number, number]) => {
+        const shot = await createImageBitmap(new Blob([bytes(o, n)], { type: 'image/webp' }), {
+            colorSpaceConversion: 'none',
+            premultiplyAlpha: 'none',
+          }),
+          g = new OffscreenCanvas(shot.width, shot.height).getContext('2d')!;
+        g.drawImage(shot, 0, 0);
+        return new Uint8Array(g.getImageData(0, 0, shot.width, shot.height).data.buffer) as Uint8Array<ArrayBuffer>;
+      };
+      this.one = {
+        maps: Object.fromEntries(
+          Object.entries(maps).map(([k, [o, n, low, step]]) => [
+            k,
+            low
+              ? wide(bytes(o, n), low, step!)
+              : Float32Array.from(new (globalThis as any).Float16Array(bytes(o, n * 2).buffer) as Float32Array),
+          ]),
+        ),
+        photos: [await picture(photos[0]), await picture(photos[1])],
+      };
+      this.quick = true;
+      this.avatar.wide = WIDE;
+    } else if (made) {
+      // Somebody who was made here before: the same steps, and what the networks said then is known.
+      await fetched(['one', 'one_']);
+      this.known = { a: made.a };
+      this.avatar.know(made.a);
+      if (!this.avatar.relax()) this.avatar.teeth();
+      this.norms = undefined;
+      this.look = undefined;
+      this.one = made.told;
+      this.quick = true;
+      this.avatar.wide = WIDE;
+    } else if (light) {
+      // Every other picture: drawn with eight expressions once, and from then on by the light painter.
+      await fetched(FOR_ONE);
+      this.tell('face', 0);
+      const see = this.avatar.face() as Feeds;
+      const a = await this.ask('motion', see);
+      this.known = { a };
+      this.avatar.know(a);
+      const look = await this.work({ look: see.img256.data }),
+        net = JSON.parse(new TextDecoder().decode(await file('one', () => {}))) as Pack;
+      net.bin = (await file('one_', () => {})).buffer as ArrayBuffer;
+      const smile = open ? undefined : (this.avatar.relax() as Float32Array | undefined),
+        t = smile ? undefined : (this.avatar.teeth() as { kp_t: Float32Array } | undefined);
+      let second: { look: ArrayBufferView; kp_s: Float32Array } | undefined;
+      if (open) {
+        const see2 = this.avatar.opened(await pixels(open)) as Feeds;
+        second = {
+          kp_s: this.avatar.opened_points(await this.ask('motion', see2), true) as Float32Array,
+          look: await this.work({ look: see2.img256.data }),
+        };
+      }
+      this.from = undefined;
+      this.norms = undefined;
+      this.look = undefined;
+      const views = this.avatar.looks(looks(net)) as { big: Uint8Array },
+        who = await this.person(views.big);
+      this.one = (await this.work({
+        read: { look, ...views, who, kp_t: t?.kp_t, smile, open: second, lean: navigator.maxTouchPoints > 1 },
+      })) as Told;
+      this.quick = true;
+      this.avatar.wide = WIDE;
+      this.home();
+    } else {
+      await fetched(FOR_PHOTOS);
+      this.tell('face', 0);
+      const see = this.avatar.face() as Feeds,
+        a = await this.ask('motion', see);
+      this.avatar.know(a);
+      this.look = await this.work({ look: see.img256.data });
+      if (open) {
+        // A ready-made person has a second picture with the mouth open: real teeth, and nothing has to be invented first.
+        const see2 = this.avatar.opened(await pixels(open)) as Feeds;
+        const b = await this.ask('motion', see2);
+        this.known = { a, b };
+        this.from = this.avatar.opened_points(b) as Float32Array;
+        this.look = await this.work({ look: see2.img256.data });
+      }
+      const t2 = open ? undefined : (this.avatar.teeth() as { kp_s: Float32Array; kp_t: Float32Array } | undefined);
+      this.norms = undefined;
+      if (!open)
+        try {
+          const poses = this.avatar.poses() as { kp_s: Float32Array; kp: Float32Array };
+          ({ look: this.look, norms: this.norms } = await this.work({
+            teeth: { look: this.look, ...t2, poses, lean: navigator.maxTouchPoints > 1 },
+          }));
+          this.from = t2?.kp_t;
+        } catch (e) {
+          if ((e as Error).name === 'AbortError') throw e;
+          console.warn('teeth', e);
+        }
+      this.home();
+    }
+    const [bytes, w, h] = this.avatar.image().toJs();
+    this.pic = { rgb: bytes, w, h };
+    this.maps = this.avatar.putback_maps();
+    this.times.face = performance.now() - t;
+  }
+
+  /** All that was worked out about a photo of one's own, for keeping it. */
+  get made(): Made | undefined {
+    return this.quick && this.one && this.known ? { a: this.known.a, told: this.one } : undefined;
+  }
+  /** One of the motion network's own eight moods; undefined is neutral. */
+  mood?: string;
+  /** The control points of the picture that everything is drawn from. */
+  private from?: Float32Array;
+  /** What the movement network said about a ready-made person's two pictures; tune-pack.py puts it into their file. */
+  known?: { a: Feeds; b?: Feeds };
+  /** Put in after stitching, which goes by the photo itself. */
+  source(kp_s: Float32Array) {
+    if (this.from) for (let i = 0; i < kp_s.length; i += 63) kp_s.set(this.from, i);
+  }
+
+  /** The photo says `sound` (mono). Gives an mp4. */
+  async say(sound: Float32Array, rate: number, stop?: AbortSignal, seed = 1): Promise<Blob> {
+    const t = performance.now(),
+      end = () => this.home();
+    stop?.addEventListener('abort', end);
+    try {
+      this.tell('plan', 0);
+      const at = async (hz: number) => {
+        const off = new OfflineAudioContext(1, Math.ceil((sound.length / rate) * hz), hz),
+          buffer = new AudioBuffer({ length: sound.length, sampleRate: rate }),
+          src = off.createBufferSource();
+        buffer.copyToChannel(sound as Float32Array<ArrayBuffer>, 0);
+        src.buffer = buffer;
+        src.connect(off.destination);
+        src.start();
+        return (await off.startRendering()).getChannelData(0).slice();
+      };
+      const mono = await at(HZ),
+        a = this.avatar,
+        mouth = new Mouth(),
+        n = Math.ceil((mono.length / HZ) * 25);
+      stop?.addEventListener('abort', () => mouth.stop());
+      let plan: { n: number; kp_s: Float32Array; kp_d: Float32Array };
+      if (this.quick) plan = await this.plot(mono, mouth).finally(() => mouth.stop());
+      else {
+        const lips = mouth.say(mono, 0, n).finally(() => mouth.stop());
+        const heard = await this.ask('hear', a.hear(this.py.array(mono, 'float32', [mono.length])));
+        let want = a.begin.callKwargs(await this.ask('hear2', a.hear2(heard)), { seed, emotion: this.mood });
+        for (
+          want = a.move();
+          want;
+          want = a.move({
+            motion: {
+              data: await this.work({ act: { kp_cond: want.kp_cond.data, aud_cond: want.aud_cond.data, seed } }),
+              shape: [1, 80, 265],
+            },
+          })
+        );
+        plan = a.plan.callKwargs({ said: await lips, firm: this.firm ?? (this.soft ? FIRM : 0) }) as typeof plan;
+      }
+      plan.kp_d = await this.work({ stitch: { n: plan.n, kp_s: plan.kp_s, kp_d: plan.kp_d } });
+      this.source(plan.kp_s);
+      this.plan = plan;
+      this.times.plan = performance.now() - t;
+      this.home();
+      if (stop?.aborted) throw new DOMException('stopped', 'AbortError');
+      this.drawing = share => this.tell('draw', share);
+      this.drawing(0);
+      return new Blob(
+        [
+          await this.work({
+            film: {
+              ...plan,
+              soft: this.soft,
+              one: this.one,
+              twice: this.fifty,
+              bare: this.bare,
+              look: this.look,
+              pic: this.pic,
+              maps: this.maps,
+              sound: await at(48000),
+            },
+          }),
+        ],
+        { type: 'video/mp4' },
+      );
+    } finally {
+      stop?.removeEventListener('abort', end);
+      this.home();
+    }
+  }
+  /** A ready-made person's film: planned as in a conversation, with the small motion network, on the processor. */
+  private async plot(voice: Float32Array, mouth: Mouth) {
+    const quiet = 40,
+      mono = new Float32Array(quiet * 640 + voice.length); // all movement is measured from the first picture, so it has to be a quiet one, as in a conversation
+    mono.set(voice, quiet * 640);
+    const n = quiet + Math.ceil(voice.length / 640),
+      live = this.py.Live(this.avatar),
+      all = { n, kp_s: new Float32Array(n * 63), kp_d: new Float32Array(n * 63) },
+      said = mono.slice();
+    for (let s = 0; s < n; s += 70) {
+      const e = Math.min(n, s + 80),
+        sound = new Float32Array(110 * 640 + 400),
+        from = (s - 25) * 640,
+        want = live.begin(undefined, s, said, 0);
+      sound.set(mono.subarray(Math.max(0, from), from + sound.length), Math.max(0, -from));
+      const got = await mouth.ask(sound, 25, e - s, { cond: want.aud_cond.data, kp: want.kp_cond.data });
+      if (!got?.motion) throw new Error('movement');
+      const part = live.accept(
+        got.motion,
+        e,
+        Float32Array.from(
+          { length: e - s },
+          (_, k) => 0.56 - 0.44 * Math.cos(Math.PI * Math.max(0, Math.min(1, (n - s - k) / 7, (s + k + 3 - quiet) / 7))),
+        ),
+        got.lips,
+        0,
+      );
+      all.kp_s.set(part.kp_s, s * 63);
+      all.kp_d.set(part.kp_d, s * 63);
+    }
+    live.destroy();
+    return { n: n - quiet, kp_s: all.kp_s.slice(quiet * 63), kp_d: all.kp_d.slice(quiet * 63) };
+  }
+  private quick = false;
+  /** What a conversation needs of it. */
+  private one?: Told;
+  private norms?: Float32Array[];
+  live(canvas: OffscreenCanvas, light: boolean, lean = light) {
+    return {
+      plan: this.py.Live(this.avatar),
+      stage: { canvas, look: this.look, pic: this.pic, maps: this.maps, light, lean, one: this.one, norms: this.norms },
+    };
+  }
+  plan?: { n: number; kp_s: Float32Array; kp_d: Float32Array };
+}

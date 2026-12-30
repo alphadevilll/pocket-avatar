@@ -1,0 +1,185 @@
+<div align="center">
+
+<a href="https://darlow.me/avatar"><img src="docs/hero.webp" width="100%" alt="Many invented people, cartoons and characters, all speaking at the same time"></a>
+
+# Pocket Avatar
+
+**Bring any face to life. In the browser. Nothing is uploaded.**
+
+One photo becomes somebody who speaks, listens and answers, at 60 pictures a second.<br>
+The network that draws every face is **2.1 MB**.
+
+[**Try it now**](https://darlow.me/avatar) · [Watch the film](docs/pocket-avatar.mp4) · [Put it in your app](#put-it-in-your-app) · [Models](https://huggingface.co/darlow/pocket-avatar)
+
+[![Stars](https://img.shields.io/github/stars/kerpopule/pocket-avatar?style=for-the-badge&color=ffc35c&labelColor=14131a)](https://github.com/kerpopule/pocket-avatar/stargazers)
+[![Code: Apache 2.0](https://img.shields.io/badge/code-Apache_2.0-ff8f5c?style=for-the-badge&labelColor=14131a)](LICENSE)
+[![Models: CC BY 4.0](https://img.shields.io/badge/models-CC_BY_4.0-c98bff?style=for-the-badge&labelColor=14131a)](MODEL-LICENSE.md)
+[![Servers: none](https://img.shields.io/badge/servers-none-7fb2ff?style=for-the-badge&labelColor=14131a)](#is-it-really-private)
+
+</div>
+
+## See it
+
+<a href="docs/pocket-avatar.mp4"><img src="docs/film.jpg" width="100%" alt="Watch the film, 71 seconds, with sound"></a>
+
+<table>
+<tr>
+<td width="50%"><img src="docs/relay.webp" width="100%" alt="One sentence, passed from face to face"></td>
+<td width="50%"><img src="docs/photo.webp" width="100%" alt="A photo wakes up on a phone"></td>
+</tr>
+<tr>
+<td><b>One sentence, eight faces.</b> People, cartoons, anime, comics, toy blocks: all drawn by the same small network.</td>
+<td><b>Your photo wakes up.</b> It takes a few seconds, once. After that it is there at once, even without a connection.</td>
+</tr>
+</table>
+
+Everybody you see here is invented, and every frame was drawn by Pocket Avatar.
+
+## Try it, keep it
+
+Open **[darlow.me/avatar](https://darlow.me/avatar)** on your phone or computer.
+
+- Pick one of 38 characters, or take a photo of yourself
+- Choose from 41 voices, mix two, or record your own
+- Press **Talk** and have a conversation, or type something and save the video
+- The people you make stay in your browser. Hold one down to remove it
+- Put it on your Home Screen, and it is an app
+
+## Put it in your app
+
+One tag:
+
+```html
+<script type="module" src="https://cdn.jsdelivr.net/gh/kerpopule/pocket-avatar@1/dist/pocket-avatar.js"></script>
+
+<pocket-avatar character="violet"></pocket-avatar>
+
+<button onclick="document.querySelector('pocket-avatar').speak('Hello! I live inside your browser.')">Speak</button>
+```
+
+Or a few lines, with a photo and a real conversation:
+
+```js
+import { createAvatar, openAI } from 'https://cdn.jsdelivr.net/gh/kerpopule/pocket-avatar@1/dist/pocket-avatar.js';
+
+const avatar = await createAvatar(document.querySelector('#face'), { photo: file, voice: 'af_heart' });
+
+await avatar.speak('Wait. Is that me? I love this!');
+
+const talk = await avatar.converse({
+  brain: openAI({ url: 'http://localhost:11434/v1', model: 'gemma4' }), // Ollama, or anything that speaks the OpenAI format
+  greeting: 'Hi! What would you like to talk about?',
+  heard: words => console.log('You:', words),
+});
+```
+
+| | |
+|---|---|
+| `createAvatar(element, options)` | `character`, `photo` (file, picture or address), `voice`, `credit`, `label`, `progress` |
+| `avatar.speak(text)` | Says it. Also takes a stream of text, so it can begin before an answer is complete |
+| `avatar.play(sound)` | The lips follow any recording, in any language |
+| `avatar.converse({ brain })` | Listens, answers, nods while you speak, and can be interrupted |
+| `avatar.film(text)` | An MP4 of it |
+| `avatar.change({ photo })` | Somebody else, or another voice |
+| `avatar.stop()`, `avatar.destroy()` | |
+| `characters`, `voices` | Everybody, and everything they can sound like |
+| `missing()` | Why this browser cannot do it, or nothing |
+
+Three small pages to start from are in [`examples/`](examples). Try them like this:
+
+```bash
+git clone https://github.com/kerpopule/pocket-avatar && cd pocket-avatar
+npm install
+npm run dev      # the examples
+npm run app      # the whole app, as on darlow.me/avatar
+```
+
+### Have the whole app on your own website
+
+```bash
+npm run build:app      # app-dist/ goes on any web space, no server needed
+```
+
+The models come from Hugging Face. To load nothing from anywhere else, fetch them first (about 570 MB; a visitor only loads what is used):
+
+```bash
+npm run assets -- app/public/files
+VITE_ASSETS=./files/ npm run build:app
+```
+
+### Where the answers come from
+
+Pocket Avatar is the face, the voice and the ears. The thinking is yours to choose:
+
+- **On your own computer:** [Ollama](https://ollama.com), LM Studio, llama.cpp: `openAI({ url, model })`
+- **Any service** that speaks the OpenAI format, such as OpenRouter. Do not put a key into a public page; use the next one
+- **A small server of your own:** [`brain/worker.mjs`](brain/worker.mjs) runs on Cloudflare, keeps the key off the page, and answers with Gemma 4 unless you say otherwise: `server(url)`
+- **Your own function:** `brain: async (said, past) => 'an answer'`
+
+## How it works
+
+```mermaid
+flowchart LR
+  P[Your photo] -->|once, a few seconds| R[Reader<br>17 MB]
+  R --> M[What is special<br>about this face]
+  T[Text] --> V[Voice] --> S[Sound]
+  S --> L[Movement<br>8.6 MB]
+  L --> D
+  M --> D[Painter<br>2.1 MB]
+  D -->|60 times a second| F[The face]
+```
+
+Most talking faces need a big network for every single picture. Here the big one ([ampixa-talkinghead](https://huggingface.co/suryatmodulus/talkinghead), which comes from Ditto and LivePortrait) works only once: it shows a new photo with eight expressions. The **reader** turns these into a small description of the face. From then on only the **painter** works. It is so small that it runs on the graphics chip of a phone, inside a web page, with a WebGPU player written for it.
+
+Details on the networks and how they were trained are in [`training/`](training).
+
+What a visitor loads, once (it is kept for the next visit):
+
+| | |
+|---|---|
+| A ready-made character, with everything it needs to run | about 100 MB |
+| The first words in a ready voice | 33 MB more |
+| The first photo of your own | 135 MB more |
+| The first conversation | 35 MB more |
+| Every person you make | about 6 MB, kept in your browser |
+
+## Is it really private?
+
+The photo, the recording of your voice and what the microphone hears are worked on in your browser and kept there. There is no server to send them to. Load the page, switch on airplane mode, and it still works.
+
+In a conversation the *words* go, as text, to the language model you chose. If that one runs on your own computer, nothing leaves it at all.
+
+## What it needs
+
+A browser with WebGPU and 16 bit numbers: Chrome and Edge 121 or newer, Safari 26 or newer, on a fairly recent computer or phone. The page says so when something is missing.
+
+What it cannot do well yet: very wide laughs do not close the lips all the way, long beards are a little soft, and it does not turn the head far. The ready voices speak English.
+
+## Please be decent
+
+Use photos and voices of yourself, or of people who said yes. Do not make anyone appear to say what they did not say. The words "Made with AI" are on by default for that reason.
+
+## Take it, sell it
+
+Use it at work, change it, build a product on it, earn millions with it. Nothing to pay, nobody to ask. The code is [Apache 2.0](LICENSE), the models and characters are [CC BY 4.0](MODEL-LICENSE.md).
+
+**One thing in return: say where it comes from.** The small ⓘ on the avatar already does. If it does not fit, switch it off and [put one line somewhere else](CREDIT.md):
+
+> Talking avatar by [Steve Darlow](https://darlow.me), [Pocket Avatar](https://github.com/kerpopule/pocket-avatar)
+
+## Star it
+
+A star helps others find it.
+
+<a href="https://star-history.com/#kerpopule/pocket-avatar&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=kerpopule/pocket-avatar&type=Date&theme=dark">
+    <img alt="Stars over time" src="https://api.star-history.com/svg?repos=kerpopule/pocket-avatar&type=Date" width="100%">
+  </picture>
+</a>
+
+## Thanks
+
+Pocket Avatar stands on open work by Ampixa, Ant Group, Kuaishou, hexgrad, drmhse, Kyutai, vidalmaxime, Telegram, Hendrik Schröter, Chris Cheng, Mika Suominen, Callable, Google and many more. Who did what, with all licences: [THIRD_PARTY.md](THIRD_PARTY.md).
+
+Made by [Steve Darlow](https://darlow.me).

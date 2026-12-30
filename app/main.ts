@@ -1,0 +1,2220 @@
+// Talking avatars: ready-made invented people speak live in the browser (their mouths are mixed from a small video, see face2d.js).
+// A visitor's own photo is turned into a talking video by ampixa-talkinghead, an existing photo model, on the visitor's own device (photo/photo.ts).
+import { liveFace, signs, type Mouths } from '../src/face2d';
+import { createAudioLipsync, type AudioLipsync } from '../src/lipsync/audio';
+import type { VoiceModel } from '../src/lipsync/follow';
+import type { Ask, Tell } from '../src/speech/worker';
+import type { Clean } from '../src/speech/clean.worker';
+import * as keep from '../src/keep';
+import { ears, listen, record, type Ear } from '../src/ear';
+import CAST from '../src/characters.json';
+import { asset, crew } from '../src/assets';
+import { openAI, server, type Brain } from '../src/brains';
+import { credit } from '../src/credit';
+import speaking_ from '../src/speech/worker.ts?worker&url';
+import nano_ from '../src/speech/nano.ts?worker&url';
+import clean_ from '../src/speech/clean.worker.ts?worker&url';
+import READY from '../src/speech/voices.json';
+import type { PhotoAvatar, Step } from '../src/photo/photo';
+import type { PhotoLive } from '../src/photo/live';
+declare const __BUILD__: string;
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const news = $('news'),
+  sheet = document.querySelector<HTMLElement>('.sheet')!,
+  base = import.meta.env.BASE_URL;
+const tell = (text = '') => {
+  if (news.textContent !== text) news.textContent = text;
+};
+const wait = (s: number) => new Promise(r => setTimeout(r, s * 1000));
+
+// The four steps.
+const tabs = [...document.querySelectorAll<HTMLButtonElement>('.steps [role=tab]')];
+function step(id: string, focus = false) {
+  for (const t of tabs) {
+    const on = t.getAttribute('aria-controls') === id;
+    t.ariaSelected = String(on);
+    t.tabIndex = on ? 0 : -1;
+    $(t.getAttribute('aria-controls')!).hidden = !on;
+    if (on && focus) t.focus();
+  }
+  $('scroll').scrollTop = 0;
+}
+for (const t of tabs) {
+  t.onclick = () => step(t.getAttribute('aria-controls')!);
+  t.onkeydown = e => {
+    const to = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+    if (to) step(tabs.at((tabs.indexOf(t) + to) % tabs.length)!.getAttribute('aria-controls')!, true);
+  };
+}
+/** Buttons of which one is chosen. */
+function choice(at: HTMLElement, all: { id: string; label: string; draw(b: HTMLButtonElement): void }[], chosen: (id: string) => void) {
+  const made = all.map(({ id, label, draw }) => {
+    const b = Object.assign(document.createElement('button'), {
+      type: 'button',
+      role: 'radio',
+      title: label,
+      ariaLabel: label,
+      onclick: () => chosen(id),
+    });
+    b.dataset.id = id;
+    draw(b);
+    return b;
+  });
+  at.replaceChildren(...made);
+  return (id: string) => {
+    for (const b of made) b.ariaChecked = String(b.dataset.id === id);
+  };
+}
+
+const PEOPLE: Record<string, { name: string; voice: string; box?: [number, number] }> = CAST as never;
+/** The hello of a talk. */
+export const GREET = 'Hi there! What would you like to talk about?';
+/** People made here from a photo, and voices copied here, have names of their own that begin like this. */
+const isMe = (id: string) => id.startsWith('me-'),
+  isOwn = (id: string) => id.startsWith('own-');
+/** Where the answers come from: set when the page is built (VITE_BRAIN, the address of brain/worker.mjs), or by the visitor in "Answers". */
+type Choice = { url: string; model?: string; key?: string };
+const CHOICE = 'avatar-brain',
+  chosen = (): Choice | undefined => {
+    try {
+      const c = JSON.parse(localStorage.getItem(CHOICE) ?? 'null') as Choice | null;
+      if (c?.url) return c;
+    } catch {
+      /* None. */
+    }
+    return import.meta.env.VITE_BRAIN ? { url: import.meta.env.VITE_BRAIN as string } : undefined;
+  };
+const brain = (name: string): Brain | undefined => {
+  const c = chosen();
+  return c && (c.model ? openAI({ url: c.url, model: c.model, key: c.key }) : server(c.url, name));
+};
+
+/** Safari refuses the microphone, without asking, on a page that said it only plays. */
+const audioFor = (type: 'playback' | 'play-and-record') => {
+  const s = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
+  if (s)
+    try {
+      s.type = type;
+    } catch {
+      /* It stays as it is. */
+    }
+};
+/** Asks for the camera or the microphone; if that fails, says what to press. */
+async function open(want: MediaStreamConstraints): Promise<MediaStream | string> {
+  const what = want.video ? 'camera' : 'microphone',
+    phone = /iPhone|iPad|Android/.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.userAgent)),
+    safari = /Safari/.test(navigator.userAgent) && !/Chrome|CriOS|FxiOS|EdgiOS|GSA|FBAN|FBAV|Instagram/.test(navigator.userAgent);
+  if (!navigator.mediaDevices?.getUserMedia)
+    return `This app cannot use the ${what}. Open it in ${phone ? 'Safari or Chrome' : 'your browser'}.`;
+  if (want.audio) audioFor('play-and-record');
+  try {
+    return await navigator.mediaDevices.getUserMedia(want);
+  } catch (e) {
+    const { name } = e as Error;
+    console.warn(what, name, (e as Error).message);
+    if (/NotFound|Overconstrained/.test(name)) return `No ${what} found on this device.`;
+    if (/NotReadable|Abort/.test(name)) return `Another app is using the ${what}. Close it and press the button again.`;
+    if (name === 'NotAllowedError')
+      return !safari
+        ? `The ${what} is not allowed yet. Try again and choose Allow. If no question comes: tap the icon left of the address, switch the ${what} on, then try again.`
+        : phone
+          ? `The ${what} is not allowed yet. Try again and choose Allow. If no question comes: tap the icon left of the address, then the three dots, then Website Settings, and set ${what === 'camera' ? 'Camera' : 'Microphone'} to Allow. Then try again.`
+          : `The ${what} is not allowed yet. Try again and choose Allow. If no question comes: in the menu bar choose Safari, Settings for This Website, and set ${what === 'camera' ? 'Camera' : 'Microphone'} to Allow. Then try again.`;
+    return `The ${what} did not start. Reload the page and press the button again.`;
+  }
+}
+
+async function main() {
+  const canvas = $<HTMLCanvasElement>('stage'),
+    loop = $<HTMLVideoElement>('loop'),
+    still = $<HTMLImageElement>('still'),
+    made = $<HTMLVideoElement>('made');
+  const quietly = Object.assign(document.createElement('video'), {
+    id: 'quietly',
+    muted: true,
+    loop: true,
+    playsInline: true,
+    hidden: true,
+  });
+  quietly.setAttribute('aria-hidden', 'true');
+  still.after(quietly);
+  const camera = $<HTMLButtonElement>('camera'),
+    photo = $<HTMLButtonElement>('photo'),
+    file = $<HTMLInputElement>('file'),
+    save = $<HTMLButtonElement>('save');
+  const face = liveFace(canvas, loop);
+  if (!face) return tell('This browser cannot show the avatars. A newer one can.');
+  let who_ = 'mara',
+    picture: string | undefined; // picture: the photo of whoever of one's own is on the screen
+  let mine_: keep.Person[] = [],
+    owns: keep.Voice[] = [];
+  const me_ = (id = who_) => mine_.find(p => p.id === id);
+  const mouths = (): Mouths | null => {
+    if (!lips || !speaking || alive) return null;
+    const { now, phones } = lips.heard();
+    return phones.length ? face.mouth(face.plan(signs(phones)), now) : null;
+  };
+  let wide = false; // everybody is shown, not only the first few
+  const FEW = 6;
+  function people() {
+    // Where the full face cannot run, only the first six have a simple mouth.
+    const FIRST = 5,
+      all = [
+        ...mine_.map(p => p.id),
+        ...Object.entries(PEOPLE)
+          .filter(([, p]) => good || !asked_ || p.box)
+          .map(([id]) => id),
+      ],
+      n = Math.min(mine_.length, FIRST) + FEW,
+      few = wide || all.length <= n + 1 ? all : [...mine_.slice(0, FIRST).map(p => p.id), ...all.slice(mine_.length, mine_.length + FEW)];
+    if (few !== all && !few.includes(who_)) few[isMe(who_) ? Math.min(mine_.length, FIRST) - 1 : few.length - 1] = who_;
+    const face_ = (src: string) => Object.assign(new Image(), { src, alt: '', decoding: 'async', draggable: false }),
+      thumb = (id: string) => face_(me_(id)?.small ?? asset(`people/${id}.jpg`)),
+      before = $('people').children.length;
+    choice(
+      $('people'),
+      few.map(id => ({
+        id,
+        label: me_(id)?.name ?? PEOPLE[id].name,
+        draw: (b: HTMLButtonElement) => {
+          b.append(thumb(id), me_(id)?.name ?? PEOPLE[id].name);
+          if (isMe(id)) mineToo(b);
+        },
+      })),
+      id => {
+        $('mine').hidden = true;
+        void pick(id);
+      },
+    )(who_);
+    const own_ = Object.assign(document.createElement('button'), {
+      type: 'button',
+      className: 'own',
+      ariaExpanded: String(!$('mine').hidden),
+      innerHTML:
+        '<span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l1.5-2.5h7L17 8h3v11H4zM12 10.200v6M9 13.200h6"/></svg></span>',
+      onclick: () => {
+        $('mine').hidden = !$('mine').hidden;
+        people();
+        if (!$('mine').hidden) $('scroll').scrollTop = 0;
+      },
+    });
+    own_.append(mine_.length ? 'New photo' : 'Your photo');
+    $('people').prepend(own_);
+    if (all.length > n + 1) {
+      const more = Object.assign(document.createElement('button'), {
+        type: 'button',
+        className: 'all',
+        ariaExpanded: String(wide),
+        onclick: () => {
+          wide = !wide;
+          people();
+          $('people').querySelector<HTMLElement>('.all')!.focus({ preventScroll: true });
+          if (!wide) $('people').scrollIntoView({ block: 'nearest' });
+        },
+      });
+      const rest_ = all.filter(x => !few.includes(x)),
+        four = document.createElement('span');
+      if (wide) four.append(...all.slice(0, 4).map(thumb));
+      else four.append(...rest_.slice(0, 4).map(thumb));
+      more.append(
+        four,
+        Object.assign(document.createElement('b'), { textContent: wide ? '−' : `+${rest_.length}` }),
+        wide ? 'Fewer' : 'Show all',
+      );
+      $('people').append(more);
+    }
+    noted();
+    const now = $('people').children;
+    for (let i = 0; i < now.length; i++) {
+      const at = i - (wide && before && before < now.length ? before - 1 : 0);
+      if (before === now.length || at < 0) (now[i] as HTMLElement).style.animation = 'none';
+      else (now[i] as HTMLElement).style.setProperty('--i', String(at));
+    }
+  }
+  async function pick(id: string) {
+    if (speaking) quiet();
+    if (!ear) rest();
+    who_ = id;
+    try {
+      localStorage.setItem(LAST, id);
+    } catch {
+      /* It begins with Mara then. */
+    }
+    live.hidden = isMe(id) && weak;
+    live.lastElementChild!.textContent = `Talk to ${PEOPLE[id]?.name ?? 'my photo'}`;
+    people();
+    // The old face stays until the new picture is there: no empty moment.
+    if (isMe(id)) {
+      const shot =
+        shots.get(id) ??
+        (await keep
+          .photo(id)
+          .then(b => b && address(b))
+          .catch(() => undefined));
+      if (who_ !== id) return;
+      if (!shot) {
+        if (me_(id)) {
+          mine_ = mine_.filter(p => p.id !== id);
+          void keep.take(id).catch(() => {});
+        }
+        tell('This photo is no longer in the browser.');
+        return void pick('mara');
+      }
+      picture = shot;
+    } else {
+      const next = Object.assign(new Image(), { src: asset(`people/${id}-big.jpg`) });
+      await next.decode().catch(() => {});
+      if (who_ !== id) return;
+    }
+    made.pause();
+    made.hidden = true;
+    canvas.style.opacity = '0';
+    quietly.hidden = true;
+    quietly.pause();
+    if (isMe(id)) {
+      still.src = picture!;
+      face!.stop();
+      speak.textContent = 'Make it talk';
+      tell();
+      const v = me_(id)?.voice;
+      if (v && v !== voice && (VOICES[v.split('@')[0].split('+')[0]] || owns.some(o => o.id === v))) {
+        voice = v;
+        mixing = v.includes('+');
+        if (!isOwn(v)) group = groupOf(v);
+        voices();
+      }
+      if (engine || (me_(id)?.made && !phone)) void facing().catch(() => {});
+      return;
+    }
+    speak.textContent = 'Speak';
+    const p = PEOPLE[id];
+    if (!isOwn(voice)) {
+      voice = p.voice;
+      voices();
+    }
+    still.src = asset(`people/${id}-big.jpg`);
+    face!.stop();
+    await asked;
+    if (who_ !== id) return;
+    if (!good) return simple(id);
+    // The person waits in a short quiet film; it begins and ends in the pose of the picture.
+    quietly.src = asset(`people/${id}-idle.mp4`);
+    quietly.onplaying = () => {
+      if (who_ === id && good) quietly.hidden = false;
+    };
+    void quietly.play().catch(() => {});
+    tell();
+    if (engine) void facing().catch(() => {}); // the face engine runs already: this face is ready before anybody presses Speak
+  }
+  /** Where the full face cannot run: a simple mouth over a film. */
+  async function simple(id: string) {
+    const p = PEOPLE[id];
+    quietly.hidden = true;
+    quietly.pause();
+    tell('One moment…');
+    still.src = asset(`people/${id}-plain.jpg`);
+    loop.src = asset(`people/${id}.mp4`);
+    if (!p.box) return void pick('mara');
+    face!.box(...p.box);
+    await new Promise<void>((ok, no) => {
+      loop.onloadeddata = () => ok();
+      loop.onerror = () => no(new Error('video'));
+      void loop.play().catch(() => {});
+    }); // iPhones load it only when it is to play
+    if (who_ !== id) return;
+    face!.start(mouths);
+    canvas.style.opacity = '1';
+    tell();
+  }
+
+  // A photo of one's own. It is made smaller, and what a camera writes into it (place, time) is dropped.
+  async function use(from: Blob) {
+    let shot: ImageBitmap;
+    try {
+      shot = await createImageBitmap(from);
+    } catch {
+      return tell('This picture cannot be opened here. A JPEG works.');
+    }
+    const side = Math.min(shot.width, shot.height),
+      c = document.createElement('canvas');
+    if (side < 256) return tell('This picture is too small. Try a bigger one.');
+    c.width = c.height = Math.min(1280, side);
+    c.getContext('2d')!.drawImage(
+      shot,
+      (shot.width - side) / 2,
+      shot.height > shot.width ? (shot.height - side) * 0.3 : 0,
+      side,
+      side,
+      0,
+      0,
+      c.width,
+      c.height,
+    );
+    const small = document.createElement('canvas'),
+      id = `me-${Date.now().toString(36)}`,
+      used = new Set(mine_.map(p => p.name));
+    let n = 1,
+      name = 'Me';
+    while (used.has(name)) name = `Me ${++n}`;
+    small.width = small.height = 160;
+    small.getContext('2d')!.drawImage(c, 0, 0, 160, 160);
+    shots.clear(); // the others are in the store
+    shots.set(id, c.toDataURL('image/jpeg', 0.92));
+    mine_.unshift({ id, name, small: small.toDataURL('image/jpeg', 0.85), at: Date.now(), made: 0 });
+    $('mine').hidden = true;
+    await pick(id);
+    save.hidden = true;
+    step(owns.length ? 'talk' : 'voice');
+    tell(
+      weak ? 'That’s you. This phone is short of memory for a live talk, so make a video.' : 'That’s you. Pick a voice, then press Talk.',
+    );
+    setTimeout(() => {
+      if (news.textContent!.startsWith('That’s you')) tell();
+    }, 5000);
+    facing().catch(() => {});
+  }
+  // What is one's own: kept in this browser, and taken out again by holding it.
+  const LAST = 'avatar-last',
+    shots = new Map<string, string>(); // the photo of somebody new, until it is in the store
+  const address = (b: Blob) =>
+    new Promise<string>((ok, no) => {
+      const r = new FileReader();
+      r.onload = () => ok(r.result as string);
+      r.onerror = () => no(r.error);
+      r.readAsDataURL(b);
+    });
+  /** Why something could not be kept, in words. */
+  const full = (e: unknown) => {
+    console.warn('keep', e);
+    tell(
+      (e as Error)?.name === 'QuotaExceededError'
+        ? 'This browser has no more room, so this one is gone when you close the page. Delete one you no longer need.'
+        : 'This browser does not keep anything here (a private window, perhaps), so this one is gone when you close the page.',
+    );
+  };
+  /** Puts a new person into the store once their face is there; before that nobody knows whether the photo shows one. */
+  async function store(id: string, made?: keep.Made) {
+    const p = me_(id),
+      shot = shots.get(id);
+    if (!p) return;
+    try {
+      if (shot) {
+        p.voice ??= voice;
+        await keep.person(p, await (await fetch(shot)).blob());
+      }
+      if (!me_(id)) return void keep.take(id);
+      if (made && !p.made) {
+        const size = await keep.face(id, made);
+        if (me_(id)) p.made = size;
+      }
+      shots.delete(id); // from now on it comes from the store
+      if (me_(id)) await keep.person(p);
+      void keep.stay();
+      navigator.serviceWorker?.controller?.postMessage('all'); // and the rest of the files, so that it works without a connection
+      noted();
+    } catch (e) {
+      full(e);
+    }
+  }
+  let editing = false,
+    held = 0,
+    swallow = false;
+  const mineToo = (b: HTMLButtonElement) => {
+    b.dataset.mine = '';
+    if (editing) b.ariaLabel = `Delete ${b.title}`;
+    b.append(
+      Object.assign(document.createElement('i'), {
+        className: 'x',
+        innerHTML: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17"/></svg>',
+      }),
+    );
+  };
+  function edit(on: boolean) {
+    if (on === editing) return;
+    editing = on;
+    document.documentElement.classList.toggle('edit', on);
+    for (const b of document.querySelectorAll<HTMLElement>('[data-mine]')) b.ariaLabel = `${on ? 'Delete ' : ''}${b.title}`;
+    noted();
+  }
+  /** The line under the people and voices that are one's own. */
+  function noted() {
+    for (const [at, l] of [
+      ['people-note', mine_],
+      ['voices-note', owns],
+    ] as const) {
+      $(at).hidden = !l.length;
+      $(at).querySelector('button')!.textContent = editing ? 'Done' : 'Edit';
+    }
+  }
+  for (const at of ['people-note', 'voices-note']) $(at).querySelector('button')!.onclick = () => edit(!editing);
+  for (const at of ['people', 'voices']) {
+    const box = $(at);
+    let x = 0,
+      y = 0,
+      since = 0;
+    const end = () => {
+        clearTimeout(held);
+        held = 0;
+      },
+      now = () => {
+        held = 0;
+        swallow = true;
+        edit(true);
+        try {
+          navigator.vibrate?.(12);
+        } catch {
+          /* No buzz. */
+        }
+      };
+    box.addEventListener('pointerdown', e => {
+      swallow = false;
+      if (editing || e.button || !(e.target as Element).closest('[data-mine]')) return;
+      x = e.clientX;
+      y = e.clientY;
+      since = e.timeStamp;
+      end();
+      held = window.setTimeout(now, 480);
+    });
+    box.addEventListener('pointermove', e => {
+      if (held && Math.hypot(e.clientX - x, e.clientY - y) > 9) end();
+    });
+    box.addEventListener('pointerup', e => {
+      const long = held && e.timeStamp - since > 480;
+      end();
+      if (long) now();
+    }); // while a face is being loaded the clock can be late
+    for (const n of ['pointercancel', 'pointerleave']) box.addEventListener(n, end);
+    box.addEventListener('contextmenu', e => {
+      if ((e.target as Element).closest('[data-mine]')) {
+        e.preventDefault();
+        if ((e as PointerEvent).pointerType !== 'touch') edit(true);
+      }
+    });
+    box.addEventListener(
+      'click',
+      e => {
+        if (swallow) {
+          swallow = false;
+          e.stopPropagation();
+          return;
+        } // letting go after holding chooses nobody
+        if (!editing) return;
+        e.stopPropagation();
+        const b = (e.target as Element).closest<HTMLElement>('[data-mine]');
+        if (!b) return edit(false);
+        if (!e.detail || (e.target as Element).closest('.x')) void drop(b.dataset.id!);
+      },
+      true,
+    );
+    box.addEventListener('keydown', e => {
+      const b = (e.target as Element).closest<HTMLElement>('[data-mine]');
+      if (b && /^(Delete|Backspace)$/.test(e.key)) {
+        e.preventDefault();
+        void drop(b.dataset.id!);
+      }
+    });
+  }
+  document.addEventListener('pointerdown', e => {
+    if (editing && !(e.target as Element).closest('#people,#voices,.mine-note,#news')) edit(false);
+  });
+  addEventListener('keydown', e => {
+    if (e.key === 'Escape') edit(false);
+  });
+  /** Deletes a person or a voice, at once; for a few seconds it can be taken back. */
+  async function drop(id: string) {
+    const v = isOwn(id),
+      name = (v ? owns : mine_).find(o => o.id === id)?.name,
+      list = v ? owns : mine_,
+      at = list.findIndex(o => o.id === id),
+      [was] = list.splice(at, 1);
+    if (!was) return;
+    const on = v ? voice === id : who_ === id,
+      shot = shots.get(id),
+      known = heardBy.get(id);
+    shots.delete(id);
+    heardBy.delete(id);
+    learnt.delete(id);
+    if (!list.length && !(v ? mine_ : owns).length) edit(false);
+    if (v) {
+      if (on) {
+        if (speaking) quiet();
+        voice = PEOPLE[who_]?.voice ?? 'af_heart';
+      }
+      voices();
+    } else if (on) await pick('mara');
+    else people();
+    let again: () => Promise<unknown> = async () => {};
+    try {
+      if (v) again = await keep.takeVoice(id);
+      else {
+        const all = await keep.take(id);
+        again = async () => {
+          if (all.person) await keep.putBack(all);
+        };
+      }
+    } catch (e) {
+      console.warn(e);
+    }
+    const undo = Object.assign(document.createElement('button'), {
+      type: 'button',
+      textContent: 'Undo',
+      onclick: async () => {
+        tell();
+        await again().catch(console.warn);
+        if (shot) shots.set(id, shot);
+        if (known) heardBy.set(id, known);
+        list.splice(Math.min(at, list.length), 0, was as never);
+        if (v) {
+          if (on) voice = id;
+          voices();
+        } else if (on) void pick(id);
+        else people();
+      },
+    });
+    news.replaceChildren(`${name} deleted. `, undo);
+    setTimeout(() => {
+      if (undo.isConnected) tell();
+    }, 6000);
+  }
+  const all_ = $<HTMLButtonElement>('all-gone');
+  let sure = 0;
+  all_.onclick = async () => {
+    if (performance.now() - sure > 5000) {
+      sure = performance.now();
+      all_.textContent = 'Tap again to delete all of it';
+      setTimeout(() => {
+        all_.textContent = 'Delete everything of mine';
+      }, 5000);
+      return;
+    }
+    sure = 0;
+    mine_ = [];
+    owns = [];
+    shots.clear();
+    heardBy.clear();
+    if (isOwn(voice)) voice = 'af_heart';
+    edit(false);
+    await keep.clear().catch(console.warn);
+    voices();
+    await pick('mara');
+    tell('Your people and voices are deleted from this browser.');
+  };
+
+  // The face engine starts to load as soon as there is a photo, while the visitor still picks a voice.
+  let engine: Promise<PhotoAvatar> | undefined,
+    ready_: Promise<PhotoAvatar> | undefined,
+    whose = '',
+    filming = false,
+    began = 0;
+  const making = (what: Step, share: number) => {
+    if (!filming) return;
+    load.hidden = false;
+    if (what === 'draw') {
+      if (!began) began = performance.now();
+      const left = Math.ceil((((performance.now() - began) / Math.max(share, 0.01)) * (1 - share)) / 1000);
+      load.value = share;
+      tell(share > 0.06 && left > 1 ? `Bringing your photo to life… ${left} s left` : 'Bringing your photo to life…');
+    } else if (what === 'load') {
+      load.value = share;
+      tell(share < 0.995 ? `Loading the face engine, only this once… ${Math.round(share * 100)}%` : 'Starting the face engine…');
+    } else {
+      load.removeAttribute('value');
+      tell(what === 'face' ? (isMe(who_) ? 'Looking at your photo…' : 'One moment…') : 'Listening to the voice…');
+    }
+  };
+  let turn_: Promise<void> = Promise.resolve();
+  async function learnFace() {
+    const id = who_,
+      own_ = isMe(id),
+      mine = own_ ? picture! : asset(`people/${who_}-big.jpg`);
+    whose = mine;
+    engine ??= import('../src/photo/photo').then(async m => {
+      const e = new m.PhotoAvatar(making);
+      Object.assign((window as any).avatar, { photo: e });
+      await e.load();
+      return e;
+    });
+    engine.catch(() => {
+      engine = undefined;
+    });
+    const e = await engine;
+    // One face after the other. Who is no longer wanted when their turn comes hands on to the one who is, and only after their turn:
+    // the two waited for each other for ever when somebody else was chosen while the engine was still loading.
+    const before = turn_;
+    let over = () => {};
+    turn_ = new Promise<void>(ok => {
+      over = ok;
+    });
+    await before;
+    if (mine !== whose) {
+      over();
+      return ready_!;
+    }
+    try {
+      const shot = await (await fetch(mine)).blob();
+      if (!own_) await e.photo(shot, (await import('../src/photo/files')).own(id));
+      else if (
+        me_(id)?.made &&
+        (await keep
+          .back(id)
+          .then(async made => {
+            if (made) await e.photo(shot, undefined, undefined, true, made);
+            return !!made;
+          })
+          .catch(error => {
+            console.warn('kept', error);
+            return false;
+          }))
+      ) {
+        /* It was made here before. */
+      } else
+        await e.photo(shot).catch(async error => {
+          // the light painter first; where it does not run, the big networks
+          if ((error as Error).message === 'face' || mine !== picture) throw error;
+          console.warn('light', error);
+          await e.photo(shot, undefined, undefined, false);
+        });
+      if (own_ && !(me_(id)?.made && !shots.has(id))) void store(id, e.made);
+    } catch (error) {
+      if (own_ && (error as Error).message === 'face') {
+        mine_ = mine_.filter(p => p.id !== id);
+        shots.delete(id);
+        void keep.take(id).catch(() => {});
+        if (who_ !== id) people();
+      }
+      if (own_ && mine === picture && (error as Error).message === 'face') {
+        picture = undefined;
+        await pick('mara');
+        step('face');
+        tell('No clear face in this photo. Try one from the front, with good light.');
+      }
+      throw error;
+    } finally {
+      over();
+    }
+    return e;
+  }
+  /** The face of whoever is on the screen, learnt if it is not yet. */
+  const facing = () => {
+    const mine = isMe(who_) ? picture! : asset(`people/${who_}-big.jpg`);
+    if (!ready_ || whose !== mine) {
+      const p = (ready_ = learnFace());
+      p.catch(() => {
+        if (ready_ === p) ready_ = undefined;
+      });
+    }
+    return ready_;
+  };
+  // The ready-made people are drawn by the same networks as one's own photo. Where that cannot run, they have a simpler mouth over a video.
+  let good = false,
+    asked_ = false;
+  const PLAIN = {
+    graphics: 'This browser cannot draw the full face, so the mouth is a simple one. The newest Safari or Chrome can.',
+    memory: 'This phone ran short of memory last time, so the mouth is a simple one for now. Reload the page for the full face.',
+    data: 'Data saver is on, so the mouth is a simple one.',
+    broken: 'The full face did not start, so the mouth is a simple one. Reload the page to try again.',
+  };
+  /** Says on the page which face is speaking, so that nobody takes the simple mouth for the good one. */
+  const how = (why?: keyof typeof PLAIN) => {
+    for (const e of document.querySelectorAll('.how'))
+      e.textContent = `${why ? PLAIN[why] : 'Full face.'} Version ${__BUILD__}.${alive?.seen.fps ? ` Drawing ${Math.round(alive.seen.fps)} pictures a second.` : ''}${stats.rate ? ` Voice ${stats.rate.toFixed(1)} times as fast as speech${stats.gaps ? `, ${stats.gaps} waits` : ''}.` : ''}`;
+  };
+  const asked = import('../src/photo/able')
+    .then(m => m.missing(false))
+    .then(async no => {
+      const why = no
+        ? 'graphics'
+        : weak
+          ? 'memory'
+          : (navigator as { connection?: { saveData?: boolean } }).connection?.saveData
+            ? 'data'
+            : undefined;
+      good = !why;
+      asked_ = true;
+      if (!good) people();
+      how(why);
+      // Somebody who was here before has the files; on a computer the face then wakes at once.
+      if (good && !phone && (await (await import('../src/photo/files')).kept()) && !isMe(who_)) void facing().catch(() => {});
+    })
+    .catch(e => {
+      console.warn(e);
+      how('broken');
+    });
+  /** Wakes the ready-made person for speaking; without it they speak with the simpler mouth. */
+  async function rouse() {
+    await asked;
+    if (alive || !good || isMe(who_)) return;
+    try {
+      await wake();
+    } catch (e) {
+      console.warn(e);
+      good = false;
+      how('broken');
+      rest();
+      tell();
+      await simple(who_).catch(console.warn);
+    }
+  }
+  void import('../src/photo/able')
+    .then(m => m.missing())
+    .then(no => {
+      for (const e of $('mine').querySelectorAll<HTMLElement>('label, .two')) e.hidden = !!no;
+      if (no)
+        $('mine-say').textContent = 'Your own photo needs a newer browser: the latest Safari or Chrome on this device, or a computer.';
+    });
+  const me = $<HTMLInputElement>('me');
+  me.onchange = () => {
+    camera.disabled = photo.disabled = !me.checked;
+  };
+  camera.disabled = photo.disabled = !me.checked;
+  photo.onclick = () => {
+    file.value = '';
+    file.click();
+  };
+  file.onchange = () => {
+    if (file.files!.length) void use(file.files![0]);
+  };
+
+  // In a talk one's own photo is alive all the time, drawn as it goes.
+  let alive: PhotoLive | undefined,
+    waking = 0;
+  // A phone with too little memory reloads the page in the middle of it. The mark is still there then, and only the video is offered.
+  const phone =
+      (navigator.maxTouchPoints > 1 && matchMedia('(pointer: coarse)').matches) || (import.meta.env.DEV && location.search === '?phone'),
+    FELL = 'avatar-photo-live';
+  const mark = (on?: boolean) => {
+    try {
+      if (on === undefined) return !!localStorage.getItem(FELL);
+      if (on) localStorage.setItem(FELL, '1');
+      else localStorage.removeItem(FELL);
+    } catch {
+      /* It works without. */
+    }
+    return false;
+  };
+  const weak = phone && mark();
+  if (weak) mark(false);
+  // A phone may close a page that is not on the screen; that is no lack of memory of ours.
+  document.addEventListener('visibilitychange', () => {
+    if (phone && (waking || alive)) mark(!document.hidden);
+  });
+  document.querySelector('.show')!.append(...credit().parts);
+  const label = Object.assign(document.createElement('b'), { id: 'made-by', textContent: 'Made with AI', hidden: true });
+  still.after(label);
+  async function wake(mine = visit) {
+    if (alive?.gone) rest();
+    if (alive) return; // never two: the second one was hidden behind the first, and a phone had no memory left
+    const id = who_,
+      gone = () => mine !== visit || id !== who_;
+    filming = true;
+    const e = await facing().finally(() => {
+      filming = false;
+      load.hidden = true;
+    });
+    if (gone()) return;
+    tell();
+    waking = 1;
+    idle();
+    if (phone) mark(true);
+    e.free();
+    const { PhotoLive } = await import('../src/photo/live'),
+      c = Object.assign(document.createElement('canvas'), { id: 'alive' }),
+      l = new PhotoLive();
+    c.style.opacity = '0';
+    quietly.after(c);
+    try {
+      await l.start(e, c, phone);
+    } catch (error) {
+      l.stop();
+      c.remove();
+      throw error;
+    }
+    if (gone() || alive) {
+      l.stop();
+      c.remove();
+      return;
+    }
+    made.pause();
+    made.hidden = true;
+    alive = l;
+    waking = 2;
+    c.style.opacity = '1';
+    canvas.style.opacity = '0';
+    setTimeout(() => {
+      if (alive === l) quietly.pause();
+    }, 500);
+    usedAt = performance.now();
+    label.hidden = false;
+    idle();
+  }
+  let usedAt = 0; // a ready-made person goes back to the quiet video after a while, which costs no power
+  let lost = 0;
+  setInterval(() => {
+    if (!alive?.gone) {
+      if (alive) how();
+      return;
+    }
+    rest(); // its thread ended by itself: once more, and in a talk nobody listens until it is back
+    if (!ear) return;
+    const mine = visit;
+    void (++lost > 2 ? Promise.reject(new Error('lost')) : wake(mine)).then(idle, e => {
+      console.warn(e);
+      if (mine === visit) hangUp('The face stopped, your device is short of memory. Close other tabs, then press Try again.');
+    });
+  }, 2000);
+  setInterval(() => {
+    if (speaking || ear) usedAt = performance.now();
+    else if (alive && performance.now() - usedAt > (phone ? 60000 : 300000)) rest();
+  }, 5000);
+  function rest() {
+    if (phone) mark(false);
+    alive?.stop();
+    alive = undefined;
+    waking = 0;
+    label.hidden = true;
+    const c = document.getElementById('alive');
+    if (!c) return;
+    if (isMe(who_)) return c.remove();
+    c.id = 'was';
+    if (good) void quietly.play().catch(() => {});
+    else canvas.style.opacity = '1';
+    c.style.opacity = '0';
+    setTimeout(() => c.remove(), 400);
+  }
+
+  // The camera leads through one good picture.
+  const cam = $<HTMLDialogElement>('cam'),
+    video = cam.querySelector('video')!,
+    says = $('cam-say'),
+    go = $<HTMLButtonElement>('cam-go'),
+    count = $('count');
+  let stream: MediaStream | undefined,
+    taking = 0;
+  const POSES = ['Look straight at the camera'];
+  function off() {
+    taking++;
+    for (const t of stream?.getTracks() ?? []) t.stop();
+    stream = video.srcObject = undefined as never;
+    count.textContent = '';
+  }
+  cam.onclose = off;
+  $('cam-end').onclick = () => cam.close();
+  camera.onclick = async () => {
+    const got = await open({ video: { facingMode: 'user', width: { ideal: 1920 }, height: { ideal: 1440 } } });
+    if (typeof got === 'string') return tell(got);
+    stream = got;
+    video.srcObject = stream;
+    cam.showModal();
+    await video.play().catch(() => {});
+    says.textContent = 'Put your face in the oval. Good light, no glasses.';
+    go.disabled = false;
+  };
+  go.onclick = async () => {
+    const mine = ++taking,
+      got: Blob[] = [];
+    go.disabled = true;
+    for (const pose of POSES) {
+      says.textContent = pose;
+      await wait(0.6);
+      for (const n of [3, 2, 1]) {
+        if (mine !== taking) return;
+        count.textContent = String(n);
+        await wait(0.8);
+      }
+      if (mine !== taking) return;
+      count.textContent = '';
+      const c = document.createElement('canvas');
+      c.width = video.videoWidth;
+      c.height = video.videoHeight;
+      c.getContext('2d')!.drawImage(video, 0, 0);
+      got.push(await new Promise(r => c.toBlob(b => r(b!), 'image/jpeg', 0.95)));
+      video.animate([{ opacity: 0.2 }, { opacity: 1 }], 250);
+    }
+    if (mine !== taking) return;
+    cam.close();
+    void use(got[0]);
+  };
+  // The voice.
+  const load = $<HTMLProgressElement>('load'),
+    who = $('who'),
+    speak = $<HTMLButtonElement>('speak'),
+    text = $<HTMLTextAreaElement>('text');
+  const VOICES: Record<string, { name: string; group: string; flag: string; line: string }> = READY,
+    GROUPS = { w: 'Women', m: 'Men', b: 'British', a: 'Accents' };
+  /** "af_heart+am_puck@0.3" is Heart with 30 % Puck. */
+  const called = (id: string) =>
+    isOwn(id)
+      ? (owns.find(v => v.id === id)?.name ?? 'My voice')
+      : id
+          .split('@')[0]
+          .split('+')
+          .map(v => VOICES[v].name)
+          .join(' + ');
+  const hello = (id: string) =>
+    id.includes('+')
+      ? `Hi! I'm a bit of ${called(id).replace(' + ', ' and a bit of ')}. You won't find me anywhere else.`
+      : VOICES[id].line;
+  let voice = PEOPLE[who_].voice,
+    own: Float32Array | undefined; // own: a recording that is being copied; gone once it is
+  const learnt = new Set<string>();
+  let speech: Worker | undefined,
+    theirs = false,
+    hear: (t: Tell) => void = () => {};
+  const learned = new Map<string, { ok(): void; no(e: Error): void }>();
+  const ask = (a: Exclude<Ask, { stop: true } | { forget: string } | { hear: Float32Array }>) => {
+    if (speech && theirs !== isOwn(a.voice)) {
+      speech.terminate();
+      speech = undefined;
+      learnt.clear();
+    } // one voice engine at a time: memory
+    if (!speech) {
+      theirs = isOwn(a.voice);
+      speech = theirs ? crew(speaking_) : crew(nano_);
+      speech.onmessage = ({ data }: MessageEvent<Tell>) => {
+        if ('share' in data) {
+          load.value = parts_.voice = data.share;
+          if (theirs) far(0.6 + 0.35 * data.share);
+          idle();
+          if (speaking && !ear && !sampling && !learnt.has(voice))
+            tell(data.share < 0.99 ? `Loading the voice, only this once… ${Math.round(data.share * 100)}%` : 'Getting the voice ready…');
+        } else if ('ready' in data) load.hidden = true;
+        else if ('voice' in data) {
+          learnt.add(data.voice);
+          learned.get(data.voice)?.ok();
+        } else if ('failed' in data && data.job === undefined) for (const l of learned.values()) l.no(new Error(data.failed));
+        else hear(data);
+      };
+      speech.onerror = () => {
+        for (const l of learned.values()) l.no(new Error('worker'));
+        hear({ failed: 'worker', job });
+        speech = undefined;
+        learnt.clear();
+      };
+      load.hidden = false;
+      load.removeAttribute('value');
+    }
+    speech.postMessage(a);
+  };
+  /** 48 kHz in, 24 kHz out, without what is not speech and with some body: what comes back is what the copy is made from. The recording as it was if that does not work here. */
+  async function cleaned(x: Float32Array, how: (part: number) => void): Promise<Float32Array> {
+    const w = crew(clean_);
+    const y = await new Promise<Float32Array>((ok, no) => {
+      let late = 0;
+      const soon = () => {
+        clearTimeout(late);
+        late = window.setTimeout(() => no(new Error('no answer')), 20000);
+      };
+      soon();
+      w.onmessage = ({ data }: MessageEvent<Clean>) => {
+        soon();
+        if ('share' in data) how(data.share);
+        else if ('clean' in data) ok(data.clean);
+        else no(new Error(data.failed));
+      };
+      w.onerror = () => no(new Error('worker'));
+      w.postMessage(x);
+    })
+      .catch(e => {
+        console.warn('clean', e);
+        return x;
+      })
+      .finally(() => w.terminate());
+    const c = new OfflineAudioContext(1, Math.ceil(y.length / 2), 24000),
+      b = c.createBuffer(1, y.length, 48000),
+      s = new AudioBufferSourceNode(c, { buffer: b });
+    b.copyToChannel(y as Float32Array<ArrayBuffer>, 0);
+    s.connect(c.destination);
+    s.start();
+    return (await c.startRendering()).getChannelData(0).slice();
+  }
+  async function mono(data: ArrayBuffer) {
+    const heard = await new OfflineAudioContext(1, 1, 24000).decodeAudioData(data);
+    if (heard.sampleRate === 24000 && heard.numberOfChannels === 1) return heard.getChannelData(0).slice();
+    const c = new OfflineAudioContext(1, Math.ceil(heard.duration * 24000), 24000),
+      s = new AudioBufferSourceNode(c, { buffer: heard });
+    s.connect(c.destination);
+    s.start();
+    return (await c.startRendering()).getChannelData(0).slice();
+  }
+  let far: (part: number) => void = () => {}; // hears how far the copy of a voice is, 0..1
+  const heardBy = new Map<string, Promise<Float32Array>>();
+  /** What makes up one's own voice: from the store, or found once per recording. */
+  function heardOwn(id: string) {
+    const before = heardBy.get(id);
+    if (before) return before;
+    const it = (async () => {
+      const kept = own && fresh === id ? undefined : await keep.heard(id).catch(() => undefined);
+      if (kept) return kept;
+      if (!own) throw new Error('this voice is no longer here');
+      if (speech) {
+        speech.terminate();
+        speech = undefined;
+        learnt.clear();
+      } // room for it
+      const w = crew(speaking_);
+      return new Promise<Float32Array>((ok, no) => {
+        w.onmessage = ({ data }: MessageEvent<Tell>) => {
+          if ('share' in data) far(0.4 * data.share);
+          else if ('part' in data) far(0.4 + 0.2 * data.part);
+          else if ('heard' in data) ok(data.heard);
+          else if ('failed' in data) no(new Error(data.failed));
+        };
+        w.onerror = () => no(new Error('worker'));
+        w.postMessage({ hear: own! } satisfies Ask);
+      }).finally(() => w.terminate());
+    })();
+    heardBy.set(id, it);
+    it.catch(() => {
+      if (heardBy.get(id) === it) heardBy.delete(id);
+    });
+    return it;
+  }
+  let fresh = ''; // the voice that is being copied
+  async function learn(id: string) {
+    for (let turn = 0; !learnt.has(id); turn++) {
+      try {
+        const known = isOwn(id) ? await heardOwn(id) : new Float32Array(0);
+        return await new Promise<void>((ok, no) => {
+          learned.set(id, { ok, no });
+          ask({ voice: id, known });
+        });
+      } catch (e) {
+        // a phone gives memory back a little later than it is freed
+        if (turn > 1 || !/memory|backend|worker/i.test(String(e))) throw e;
+        console.warn('voice', e);
+        speech?.terminate();
+        speech = undefined;
+        learnt.clear();
+        await wait(1.5);
+      }
+    }
+  }
+  let group = 'w',
+    mixing = false;
+  const groupOf = (id: string) => VOICES[id.split('+')[0]]?.group ?? group;
+  /** Chooses a voice and lets it introduce itself. */
+  function speakAs(id: string) {
+    voice = id;
+    theirVoice();
+    if (!id.includes('+')) mixing = false;
+    voices();
+    void sample(id);
+  }
+  /** One's own person keeps the voice they were given last. */
+  function theirVoice() {
+    const p = me_();
+    if (p && p.voice !== voice) {
+      p.voice = voice;
+      if (!shots.has(p.id)) void keep.person(p).catch(console.warn);
+    }
+  }
+  function voices() {
+    choice(
+      $('groups'),
+      Object.entries(GROUPS).map(([id, label]) => ({
+        id,
+        label,
+        draw: b => {
+          b.textContent = label;
+        },
+      })),
+      id => {
+        group = id;
+        voices();
+      },
+    )(group);
+    choice(
+      $('voices'),
+      [
+        ...owns.map(v => [v.id, v.name, '']),
+        ...Object.entries(VOICES)
+          .filter(([, v]) => v.group === group)
+          .map(([id, v]) => [id, v.name, v.flag]),
+      ].map(([id, label, flag]) => ({
+        id,
+        label,
+        draw: b => {
+          b.textContent = flag ? `${label} ${flag}` : label;
+          if (isOwn(id)) mineToo(b);
+        },
+      })),
+      speakAs,
+    )(voice);
+    noted();
+    who.textContent = isOwn(voice) ? 'It speaks with your voice.' : `${called(voice)} is speaking.`;
+    $('clone').textContent = owns.length ? 'Record another voice of my own' : 'Copy my own voice';
+    $('mixer').hidden = !mixing;
+    $('mix').ariaExpanded = String(mixing);
+    if (!mixing) return;
+    const [two, much = '0.5'] = voice.split('@'),
+      [a, b] = two.split('+');
+    for (const [at, now] of [
+      ['mix-a', a],
+      ['mix-b', b],
+    ] as const) {
+      const box = $<HTMLSelectElement>(at);
+      if (!box.length)
+        for (const [g, label] of Object.entries(GROUPS)) {
+          const o = Object.assign(document.createElement('optgroup'), { label });
+          for (const [id, v] of Object.entries(VOICES)) if (v.group === g) o.append(new Option(v.name, id));
+          box.append(o);
+        }
+      box.value = now;
+    }
+    $<HTMLInputElement>('mix-much').value = much;
+  }
+  const any = (not = '') => {
+    const l = Object.keys(VOICES).filter(v => v !== not);
+    return l[Math.floor(Math.random() * l.length)];
+  };
+  $('mix').onclick = () => {
+    if (mixing) {
+      mixing = false;
+      if (voice.includes('+')) voice = voice.split('+')[0];
+      return voices();
+    }
+    const a = isOwn(voice) ? 'af_heart' : voice.split('+')[0];
+    mixing = true;
+    speakAs(`${a}+${any(a)}@0.5`);
+  };
+  for (const at of ['mix-a', 'mix-b', 'mix-much'])
+    $(at).onchange = () => {
+      const [a, b, much] = ['mix-a', 'mix-b', 'mix-much'].map(x => $<HTMLInputElement>(x).value);
+      speakAs(`${a}+${a === b ? any(a) : b}@${much}`);
+    };
+  $('surprise').onclick = () => {
+    const a = any(voice);
+    group = groupOf(a);
+    mixing = Math.random() < 0.6;
+    speakAs(mixing ? `${a}+${any(a)}@${(0.3 + 0.4 * Math.random()).toFixed(2)}` : a);
+  };
+  voices();
+
+  // Reading aloud for it.
+  const mic = $<HTMLDialogElement>('mic'),
+    start = $<HTMLButtonElement>('mic-go'),
+    level = $<HTMLMeterElement>('mic-level'),
+    mine = $<HTMLInputElement>('mic-own'),
+    said = $('mic-news');
+  const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  let taking_: { stop(): Promise<Float32Array>; readonly seconds: number } | undefined,
+    taken = 0,
+    give = () => {},
+    stage: 'start' | 'recording' | 'again' | 'ready' = 'start';
+  const LABEL = { start: 'Start recording', recording: 'Done', again: 'Try again', ready: 'Hear my voice' };
+  const at = (to: typeof stage, words: string) => {
+    stage = to;
+    start.textContent = LABEL[to];
+    start.disabled = !mine.checked;
+    said.textContent = words;
+  };
+  $('clone').onclick = () => {
+    if (speaking) quiet();
+    $('mic-text').textContent =
+      `This is my own voice, and I am happy to make a copy of it. Today is ${DAYS[new Date().getDay()]}. I just took a short walk by the water, and now I would like to hear what my new avatar has to say.`;
+    at('start', 'Somewhere quiet works best. Takes about 12 seconds.');
+    mic.showModal();
+  };
+  mine.onchange = () => {
+    start.disabled = !mine.checked;
+  };
+  $('mic-end').onclick = () => mic.close();
+  mic.onclose = () => {
+    taken++;
+    give();
+    far = () => {};
+    level.classList.remove('far');
+    level.value = 0;
+  };
+  start.onclick = () => {
+    if (stage === 'recording') give();
+    else if (stage === 'ready') {
+      mic.close();
+      void first();
+    } else if (stage === 'again' && own) void copy(++taken);
+    else void take(++taken);
+  };
+  /** Records until Done is pressed. */
+  async function take(now: number) {
+    start.disabled = true;
+    said.textContent = 'Your browser asks for the microphone now. Choose Allow.';
+    mute();
+    const c = new AudioContext(),
+      from = await open({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true } });
+    const off = () => {
+      if (typeof from !== 'string') for (const t of from.getTracks()) t.stop();
+      audioFor('playback');
+      void c.close().catch(() => {});
+    };
+    if (now !== taken) return off();
+    if (typeof from === 'string') {
+      off();
+      return at('start', from);
+    }
+    let sound: Float32Array = new Float32Array(0);
+    try {
+      void c.resume().catch(() => {});
+      taking_ = await record(
+        c,
+        from,
+        x => {
+          level.value = Math.min(1, 7 * x);
+        },
+        48000,
+      );
+      if (now !== taken) return off();
+      at('recording', 'Recording… read the text, then press Done.');
+      await Promise.race([
+        new Promise<void>(ok => {
+          give = ok;
+        }),
+        wait(20),
+      ]);
+      start.disabled = true;
+      sound = await taking_.stop();
+    } catch (e) {
+      console.warn(e);
+    }
+    off();
+    level.value = 0;
+    if (now !== taken) return;
+    if (sound.some(v => Math.abs(v) > 0.002)) {
+      start.textContent = 'Cleaning…';
+      level.classList.add('far');
+      if (phone) rest(); // the face makes room
+      const how = (part: number) => {
+        if (now === taken) {
+          level.value = part;
+          said.textContent = `Taking out the background sound… ${Math.round(100 * part)}%`;
+        }
+      };
+      how(0.01);
+      sound = await cleaned(sound, how);
+      if (now !== taken) return;
+      level.classList.remove('far');
+      level.value = 0;
+    }
+    const clear = tidy(sound);
+    if (typeof clear === 'string') return at('start', clear);
+    own = clear;
+    fresh = `own-${Date.now().toString(36)}`;
+    await copy(now);
+  }
+  /** Makes the copy, and says how far it is. */
+  async function copy(now: number) {
+    start.disabled = true;
+    start.textContent = 'Copying…';
+    level.classList.add('far');
+    let seen = performance.now(),
+      most = 0;
+    const slow = new Promise<never>((_, no) => {
+      const i = setInterval(() => {
+        if (now !== taken) {
+          clearInterval(i);
+          no(new Error('closed'));
+        } else if (performance.now() - seen > 75000) {
+          clearInterval(i);
+          no(new Error('no answer'));
+        }
+      }, 300);
+    });
+    far = part => {
+      seen = performance.now();
+      level.value = most = Math.max(most, part);
+      said.textContent = `Copying your voice… ${Math.round(100 * most)}%`;
+    };
+    far(0.01);
+    try {
+      if (phone) rest(); // the face makes room; it comes back by itself
+      await Promise.race([learn(fresh), slow]);
+      if (now !== taken) return;
+      const used = new Set(owns.map(v => v.name));
+      let n = 1,
+        name = 'My voice';
+      while (used.has(name)) name = `My voice ${++n}`;
+      const it = { id: fresh, name, at: Date.now() };
+      owns.unshift(it);
+      voice = fresh;
+      own = undefined; // only the copy stays
+      theirVoice();
+      voices();
+      void heardBy
+        .get(it.id)!
+        .then(x => keep.voice(it, x))
+        .then(() => keep.stay(), full);
+      level.value = 1;
+      at('ready', 'Your voice is ready.');
+    } catch (e) {
+      console.warn(e);
+      if (now !== taken) return;
+      heardBy.delete(fresh);
+      speech?.terminate();
+      speech = undefined;
+      learnt.clear();
+      at(
+        'again',
+        `The copy did not work this time. Press Try again, you need not read it again. (${String((e as Error)?.message ?? e).slice(0, 70)}, ${__BUILD__})`,
+      );
+    }
+    level.classList.remove('far');
+  }
+  /** The first words in one's own voice, from whoever is on the screen. */
+  async function first() {
+    step('talk');
+    await introduce((text.value = 'Hello! This is my new avatar, and this is my own voice. Pretty wild, right?'));
+  }
+  /** Without the silence around it and at a steady loudness; or what is wrong with it. */
+  function tidy(x: Float32Array): Float32Array | string {
+    const n = 480,
+      loud: number[] = [];
+    for (let i = 0; i + n <= x.length; i += n) loud.push(Math.sqrt(x.subarray(i, i + n).reduce((a, v) => a + v * v, 0) / n));
+    const top = [...loud].sort((a, b) => b - a)[Math.floor(loud.length * 0.1)] ?? 0,
+      on = loud.map(v => v > top * 0.12);
+    const talk = on.filter(Boolean).length * 0.02;
+    if (top < 0.0008) return 'The microphone gave no sound. Check that no other app is using it, then try again.'; // how loud it is matters little: phones differ, and it is made louder below
+    if (talk < 4) return `I only heard ${Math.round(talk)} seconds of your voice. Read the whole text, a bit closer to the microphone.`;
+    const y = x
+        .slice(Math.max(0, on.indexOf(true) * n - 1200), Math.min(x.length, (on.lastIndexOf(true) + 1) * n + 2400))
+        .subarray(0, 24000 * 14)
+        .slice(),
+      most = y.reduce((a, v) => Math.max(a, Math.abs(v)), 0);
+    return y.map(v => (v * 0.8) / most);
+  }
+
+  const kept_ = (x: Float32Array) => {
+    const y = tidy(x);
+    return typeof y === 'string' ? undefined : y;
+  };
+
+  // Talking.
+  let ctx: AudioContext | undefined,
+    lips: AudioLipsync | undefined,
+    job = 0,
+    speaking = false,
+    sampling = false,
+    sources: AudioBufferSourceNode[] = [],
+    stats = { ask: 0, first: 0, rate: 0, gaps: 0 };
+  const lipModel = () => import('../src/lipsync/voices/own.json').then(m => m.default as VoiceModel);
+  const createLips = async () => {
+    lips ??= await (coming ??= createAudioLipsync(ctx!, lipModel()));
+  };
+  let coming: Promise<AudioLipsync> | undefined;
+  /** No sound any more. A phone changes its way to the loudspeaker when the microphone opens or closes, and a context from before can
+   * stay silent although it runs: every conversation gets a new one, and so does what comes after it. */
+  function mute() {
+    if (ctx) {
+      ctx.onstatechange = null;
+      void ctx.close().catch(() => {});
+    }
+    ctx = lips = coming = undefined;
+  }
+  /** The way to the loudspeaker; to be called while a tap is being answered, or a phone does not start it. */
+  function out(call = false) {
+    if (!ear && !call) audioFor('playback'); // also with the phone on silent
+    const c = (ctx ??= new AudioContext());
+    c.onstatechange = () => {
+      if (c === ctx && c.state !== 'running' && c.state !== 'closed' && (ear || speaking)) void c.resume().catch(() => {});
+    }; // after a phone call, for example
+    void c.resume().catch(() => {});
+    return c;
+  }
+  /** The time in the sound of a moment on the page. What the browser says about it is not believed when it is far off. */
+  const moment = (c: AudioContext, when: number) => {
+    const plain_ = c.currentTime + (when - performance.now()) / 1000,
+      o = c.getOutputTimestamp(),
+      told = o.performanceTime ? o.contextTime! + (when - o.performanceTime) / 1000 : plain_;
+    return Math.abs(told - plain_) < 0.5 ? told : plain_;
+  };
+  function quiet() {
+    job++;
+    for (const s of sources) s.stop();
+    sources = [];
+    lips?.silence();
+    alive?.hush();
+    speech?.postMessage({ stop: true } satisfies Ask);
+    speaking = sampling = false;
+    speak.textContent = isMe(who_) ? 'Make it talk' : 'Speak';
+  }
+  async function say() {
+    const line = text.value.trim();
+    if (speaking && !sampling) return quiet();
+    if (sampling) quiet();
+    if (!line) return text.focus();
+    if (isMe(who_)) return void film(line);
+    speak.textContent = 'Stop';
+    tell(learnt.has(voice) ? '' : 'Getting the voice ready…');
+    const now = ++job;
+    speaking = true;
+    out();
+    try {
+      await rouse();
+      if (now !== job) return;
+      await voiced(
+        (async function* () {
+          yield line;
+        })(),
+      );
+    } catch (error) {
+      console.warn(error);
+      quiet();
+      tell('The voice did not start. Check the connection and try again.');
+    }
+  }
+  /** Speaks these pieces, each as soon as it is there. */
+  async function voiced(pieces: AsyncIterable<string>, began_?: () => void) {
+    speaking = true;
+    const id = ++job,
+      asked = performance.now();
+    const c = out();
+    await createLips();
+    await learn(voice);
+    if (id !== job) return;
+    tell();
+    const held: Float32Array<ArrayBuffer>[] = [];
+    let made = 0,
+      at = 0,
+      due = 0,
+      began = 0,
+      started = false,
+      pool: Float32Array<ArrayBuffer>[] | undefined,
+      pooled = 0,
+      last = 0,
+      pace = 2;
+    await new Promise<void>((ok, no) => {
+      const gone = setInterval(() => {
+          if (id !== job) end();
+        }, 100),
+        end = () => {
+          clearInterval(gone);
+          ok();
+        };
+      const body = alive; // one's own photo: it says when the sound may begin
+      function put(sound: Float32Array<ArrayBuffer>) {
+        const buffer = c.createBuffer(1, sound.length, 24000),
+          s = new AudioBufferSourceNode(c, { buffer });
+        buffer.copyToChannel(sound, 0);
+        s.connect(body ? c.destination : lips!.node);
+        const soon = c.currentTime + 0.03;
+        if (body && started && at < soon) body.pause(soon - at);
+        if (body && started) body.speech(sound);
+        at = Math.max(at, soon);
+        s.start(at);
+        at += buffer.duration;
+        sources.push(s);
+      }
+      /** Speaks on; if the voice did not keep up, it waits once until enough is there. */
+      function on(sound: Float32Array<ArrayBuffer> | undefined, final = false) {
+        if (sound && !pool && at < c.currentTime + 0.04) {
+          pool = [];
+          pooled = 0;
+          stats.gaps++;
+        }
+        if (!pool) {
+          if (sound) put(sound);
+          return;
+        }
+        if (sound) {
+          pool.push(sound);
+          pooled += sound.length / 24000;
+        }
+        if (!final && pooled < 0.4 + Math.max(0, due - made) * Math.max(0, 1.1 - pace)) return;
+        const all = pool;
+        pool = undefined;
+        for (const s of all) put(s);
+      }
+      let asked_ = false,
+        ended = false;
+      function go() {
+        if (asked_) return;
+        asked_ = true;
+        if (!held.length) return end();
+        body!.go(when => {
+          if (id !== job) return;
+          at = moment(c, when);
+          const n = held.length;
+          for (const s of held.splice(0, n)) put(s);
+          started = true;
+          stats.first = performance.now() - asked;
+          began_?.();
+          if (ended) {
+            body!.over();
+            setTimeout(end, Math.max(0, at - c.currentTime) * 1000 + 150);
+          }
+        });
+        if (ended) body!.over();
+      }
+      hear = t => {
+        if (id !== job || !('job' in t) || t.job !== id) return;
+        if ('failed' in t) {
+          clearInterval(gone);
+          return no(new Error(t.failed));
+        }
+        if ('text' in t) return lips!.say(`${t.text} `);
+        if ('sound' in t) {
+          const sound = t.sound as Float32Array<ArrayBuffer>;
+          (window as { keep?: Float32Array[] }).keep?.push(sound.slice());
+          made += sound.length / 24000;
+          const rate = made / ((performance.now() - began) / 1000);
+          stats = { ask: asked, first: stats.first, rate, gaps: stats.gaps };
+          const now_ = performance.now();
+          if (last) pace += 0.4 * (sound.length / 24 / Math.max(1, now_ - last) - pace);
+          last = now_; // lately
+          if (started) return on(sound);
+          if (body) {
+            body.speech(sound);
+            held.push(sound);
+            if (made < Math.max(0.8, 0.8 + due * Math.max(0, 1.08 - rate)) && made < due) return;
+            return go();
+          }
+          held.push(sound);
+          if (made < 0.2 + due * Math.max(0, 1.08 - rate) && made < due) return; // a slow device makes some first
+        }
+        if (started) on(undefined, true);
+        if (body && !started) {
+          ended = true;
+          return go();
+        }
+        if (!started) {
+          started = true;
+          lips!.play();
+          for (const s of held) put(s);
+          stats.first = performance.now() - asked;
+          began_?.();
+        }
+        if ('end' in t && body) {
+          body.over();
+          setTimeout(end, Math.max(0, at - c.currentTime) * 1000 + 150);
+          return;
+        }
+        if ('end' in t) {
+          lips!.finish();
+          setTimeout(end, Math.max(0, at - c.currentTime + lips!.lagSec) * 1000 + 150);
+        }
+      };
+      void (async () => {
+        for await (const piece of pieces) {
+          if (id !== job) return;
+          began ||= performance.now();
+          due += piece.length / 15;
+          ask({ say: piece, voice, job: id, more: true });
+        }
+        if (id === job) ask({ say: '', voice, job: id });
+      })().catch(e => {
+        clearInterval(gone);
+        no(e as Error);
+      });
+    });
+    if (id === job) quiet();
+  }
+
+  // Talking with it: the microphone stays open, and it listens again after each answer.
+  const chat = $('chat'),
+    state = $('state'),
+    you = $('you'),
+    reply = $('reply'),
+    live = $<HTMLButtonElement>('live'),
+    skip = $<HTMLButtonElement>('skip'),
+    SAY = {
+      none: 'I can speak and listen, but nobody has told me yet where my answers come from. Open Answers at the bottom of this page.',
+      enough: 'I have talked a lot today, and now I need a rest. Come back tomorrow!',
+      slow: 'Hold on, that was a lot at once. Give me a few seconds.',
+      away: 'Sorry, I lost my thought. Could you say that again?',
+      off: 'There is no internet right now, and I need it to think of an answer. But type something under Say, and I will speak it.',
+    };
+  let ear: Ear | undefined,
+    visit = 0,
+    past: { q: string; a: string }[] = [],
+    echo = false,
+    echoes = 0,
+    thinking: AbortController | undefined,
+    quietSince = 0,
+    parts_ = { ears: 0, voice: 0 },
+    times: { q: string; a: string; first: number }[] = [];
+  const show = (words: string, busy = false, off = false) => {
+    state.lastElementChild!.textContent = words;
+    state.className = busy ? 'busy' : off ? 'off' : '';
+  };
+  const ready = () => parts_.ears === 1 && learnt.has(voice) && (isMe(who_) || good ? !!alive && !alive.gone : true);
+  function idle() {
+    if (!ear || speaking || thinking) return;
+    skip.disabled = true;
+    if (ready()) show(echo ? 'Your turn. I am listening.' : 'I am listening…');
+    else if (parts_.ears === 1 && learnt.has(voice)) show(isMe(who_) ? 'Waking up your photo…' : `Waking up ${PEOPLE[who_].name}…`, true);
+    else
+      show(
+        `Getting ready, only the first time… ${Math.round(100 * (parts_.ears * 0.65 + (learnt.has(voice) ? 1 : parts_.voice) * 0.35))}%`,
+        true,
+      );
+  }
+  function hangUp(why?: string, again = 'Try again') {
+    visit++;
+    thinking?.abort();
+    thinking = undefined;
+    if (speaking) quiet();
+    ear?.stop();
+    ear = undefined;
+    rest();
+    mute();
+    audioFor('playback');
+    if (why) {
+      show(why, false, true);
+      skip.disabled = false;
+      skip.textContent = again;
+      return;
+    }
+    chat.hidden = true;
+    sheet.classList.remove('on');
+    live.focus({ preventScroll: true });
+  }
+  async function call() {
+    if (speaking) quiet();
+    const mine = ++visit;
+    lost = 0;
+    past = [];
+    you.textContent = reply.textContent = '';
+    skip.textContent = 'Skip';
+    skip.disabled = true;
+    chat.hidden = false;
+    sheet.classList.add('on');
+    chat.scrollTop = 0;
+    tell();
+
+    show('Your browser asks for the microphone now. Choose Allow.', true);
+    mute();
+    out(true); // in case the one made below may not start
+    const from = await open({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    if (typeof from === 'string') {
+      if (mine === visit) hangUp(from);
+      return;
+    }
+    if (mine !== visit) {
+      for (const t of from.getTracks()) t.stop();
+      return;
+    }
+    const late = new AudioContext(); // made after the phone switched to talking and listening
+    void late.resume().catch(() => {});
+    for (let i = 0; i < 12 && late.state !== 'running'; i++) await wait(0.05);
+    if (mine !== visit || late.state !== 'running') void late.close().catch(() => {});
+    else {
+      mute();
+      ctx = late;
+    }
+    if (mine !== visit) {
+      for (const t of from.getTracks()) t.stop();
+      return;
+    }
+    const deaf = (why: string) => {
+      if (mine === visit) hangUp(`I cannot hear you on this device right now. Try again. (${why.slice(0, 90)}, ${__BUILD__})`);
+    };
+    ears(part => {
+      parts_.ears = part;
+      idle();
+    }, deaf);
+    try {
+      await Promise.race([ctx!.resume(), wait(3)]);
+      if (mine !== visit) {
+        for (const t of from.getTracks()) t.stop();
+        return;
+      }
+      if (ctx!.state !== 'running') {
+        for (const t of from.getTracks()) t.stop();
+        return hangUp('Your phone wants one more tap before I may speak. Press Start.', 'Start');
+      } // inside another page the first tap may not count
+      const e = await listen(ctx!, from, {
+        bar: () => ((!speaking && !thinking && !ready()) || parts_.ears < 1 ? 0 : speaking ? (echo || sampling ? 0 : 2.5) : 1), // it listens when it can understand
+        loud: x => state.style.setProperty('--loud', String(speaking || thinking ? 0 : x)),
+        start: () => {
+          quietSince = performance.now();
+          thinking?.abort();
+          thinking = undefined;
+          if (speaking) quiet();
+          alive?.react('listen');
+          show('I am listening…');
+        },
+        pause: () => alive?.react('nod'),
+        real: w => {
+          const own_ = new Set(plain(reply.textContent!)),
+            l = plain(w);
+          if (!l.length) return false;
+          const other = l.filter(x => !own_.has(x)).length > 0.4 * l.length;
+          if (!other && ++echoes > 2) echo = true;
+          return other;
+        },
+        failed: why => {
+          if (parts_.ears === 1) deaf(why);
+        },
+        words: w => {
+          if (mine === visit) heard(w);
+        },
+      });
+      if (mine !== visit) return e.stop();
+      ear = e;
+      from.getAudioTracks()[0].onended = () => {
+        if (mine === visit) hangUp('The microphone was switched off. Press Try again.');
+      };
+      quietSince = performance.now();
+      void learn(voice).then(idle, e => {
+        if (mine === visit)
+          hangUp(`The voice does not start on this device right now. Try again. (${String(e?.message ?? e).slice(0, 90)}, ${__BUILD__})`);
+      });
+      // A phone gets one thing after the other: starting them all at once takes more memory than it gives.
+      if (phone) {
+        idle();
+        while (mine === visit && !(parts_.ears === 1 && learnt.has(voice))) await wait(0.2);
+        if (mine !== visit) return;
+      }
+      if (!isMe(who_)) {
+        idle();
+        await rouse();
+        if (mine !== visit) return;
+      } else {
+        idle();
+        try {
+          await wake(mine);
+        } catch (error) {
+          console.warn(error);
+          if (mine === visit)
+            hangUp('Your photo cannot talk live on this device. Making a video of it still works: press End, then Make it talk.');
+          return;
+        }
+        if (mine !== visit) return;
+      }
+      await greet(mine);
+    } catch (error) {
+      console.warn(error);
+      for (const t of from.getTracks()) t.stop();
+      if (mine === visit) hangUp('Talking did not start here. Try again, or use the newest Safari or Chrome.');
+    }
+  }
+  async function greet(mine: number) {
+    if (speaking || thinking || past.length || you.textContent) return idle(); // they began to talk while the face was waking up
+    reply.textContent = GREET;
+    show('Hello!');
+    await voiced(
+      (async function* () {
+        yield GREET;
+      })(),
+    );
+    if (mine === visit) idle();
+  }
+  const plain = (t: string) => t.toLowerCase().match(/[\p{L}\p{N}']+/gu) ?? [];
+  function heard(q: string) {
+    if (!q) {
+      alive?.react('rest');
+      return idle();
+    }
+    alive?.react('think');
+    thinking?.abort();
+    void answer(q);
+  }
+  async function answer(q: string, known?: string) {
+    const mine = visit,
+      stop = (thinking = new AbortController()),
+      asked = performance.now();
+    let a = '';
+    you.textContent = `You: ${q}`;
+    reply.textContent = '';
+    show('Thinking…', true);
+
+    async function* lines() {
+      if (known) {
+        yield (reply.textContent = a = known);
+        return;
+      }
+      try {
+        const ask = brain(PEOPLE[who_]?.name ?? 'Me');
+        if (!ask) {
+          yield (reply.textContent = SAY.none);
+          return;
+        }
+        const out = await ask(q, past, stop.signal);
+        for await (const x of typeof out === 'string' ? [out] : out) {
+          if (stop.signal.aborted) return;
+          a += (a && ' ') + x;
+          reply.textContent = a;
+          yield x;
+        }
+        if (!a) yield (reply.textContent = SAY.away);
+      } catch (e) {
+        if (stop.signal.aborted) return;
+        console.warn(e);
+        if (!a) yield (reply.textContent = /429/.test(String(e)) ? SAY.enough : navigator.onLine ? SAY.away : SAY.off);
+      }
+    }
+    try {
+      await voiced(lines(), () => {
+        if (thinking === stop) thinking = undefined;
+        skip.disabled = false;
+        show(echo ? 'Speaking. Tap Skip to stop me.' : 'Speaking. You can interrupt me.');
+        times.push({ q, a, first: performance.now() - asked });
+      });
+    } catch (e) {
+      console.warn(e);
+      if (mine === visit) hangUp('The voice did not start. Check the connection and try again.');
+    }
+    if (a && mine === visit) past.push({ q, a });
+    if (thinking === stop) thinking = undefined;
+    quietSince = performance.now();
+    if (mine === visit) idle();
+  }
+  live.onclick = () => {
+    void call();
+  };
+  /** A question that was tapped or typed during a talk; `known` is an answer that is already written. */
+  async function asks(q: string, known?: string) {
+    const mine = visit;
+    you.textContent = `You: ${q}`; // no greeting any more
+    while (mine === visit && !(ear && ready())) await wait(0.1);
+    if (mine !== visit) return;
+    if (speaking) quiet();
+    alive?.react('think');
+    thinking?.abort();
+    void answer(q, known);
+  }
+  $('bye').onclick = () => hangUp();
+  skip.onclick = () => {
+    if (ear) {
+      quiet();
+      idle();
+    } else void call();
+  };
+  setInterval(() => {
+    if (ear && !speaking && !thinking && performance.now() - quietSince > 180000) hangUp();
+  }, 5000);
+  addEventListener('pagehide', () => {
+    if (ear) hangUp();
+    else rest();
+  });
+  text.closest('form')!.onsubmit = e => {
+    e.preventDefault();
+    void say();
+  };
+  text.onkeydown = e => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      if (!speaking) void say();
+    }
+  };
+  $('lines').replaceChildren(
+    ...['Hi, nice to meet you!', 'Maybe my mom will believe this is me.', 'Good news: the meeting was moved to never.'].map(l =>
+      Object.assign(document.createElement('button'), {
+        type: 'button',
+        textContent: l,
+        onclick: () => {
+          if (speaking) quiet();
+          text.value = l;
+          void say();
+        },
+      }),
+    ),
+  );
+
+  /** Says a line that nobody typed. */
+  async function introduce(line: string) {
+    const mine = ++job;
+    speaking = true;
+    out();
+    tell(learnt.has(voice) ? '' : 'Getting the voice ready…');
+    try {
+      if (!isMe(who_)) await rouse();
+      else if (!alive && asked_)
+        await wake().catch(e => {
+          console.warn(e);
+          rest();
+          tell();
+        });
+      if (mine === job)
+        await voiced(
+          (async function* () {
+            yield line;
+          })(),
+        );
+    } catch (e) {
+      console.warn(e);
+      if (mine === job) {
+        quiet();
+        tell('This voice did not load. Tap it once more.');
+      }
+    }
+  }
+  /** One's own photo: the voice is made here, the picture by the photo model. */
+  const SOON = 'A simple mouth for now. The full face is still loading, only this once…';
+  /** A saved sentence in the chosen voice, spoken by whoever is on the screen. */
+  async function sample(id: string) {
+    if (speaking) quiet();
+    if (!isMe(who_) && !alive && !ear)
+      void asked.then(() => {
+        if (good && !isMe(who_)) void facing().catch(() => {});
+      }); // so that it is there when they are to speak
+    if (isOwn(id)) return void introduce('Hello! This is my own voice.');
+    if (id.includes('+')) return void introduce(hello(id)); // a mix is made on the spot
+    const mine = ++job;
+    speaking = sampling = true;
+    try {
+      out();
+      if (!isMe(who_) && !alive) {
+        await asked;
+        if (good) {
+          // A slow line on the first visit: the voice does not wait for the whole face.
+          filming = true;
+          const there = await Promise.race([
+            facing().then(
+              () => true,
+              () => true,
+            ),
+            wait(6).then(() => false),
+          ]);
+          filming = false;
+          load.hidden = true;
+          if (mine !== job) return;
+          if (there) {
+            await rouse();
+            if (mine !== job) return;
+          } else {
+            tell(SOON);
+            void facing()
+              .catch(() => {})
+              .then(() => {
+                if (news.textContent === SOON) tell();
+              });
+          }
+        }
+      }
+      const [data] = await Promise.all([
+        fetch(asset(`say/${id}.m4a`)).then(r => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(id)))),
+        createLips(),
+      ]);
+      if (alive) {
+        const x = await mono(data),
+          a = alive;
+        if (mine !== job) return;
+        const c = ctx!,
+          buffer = c.createBuffer(1, x.length, 24000),
+          s = new AudioBufferSourceNode(c, { buffer });
+        buffer.copyToChannel(x, 0);
+        s.connect(c.destination);
+        a.speech(x);
+        const when = await new Promise<number>(r => {
+          a.go(r);
+          a.over();
+          setTimeout(() => r(0), 6000);
+        });
+        if (mine !== job || !when) {
+          if (mine === job) quiet();
+          return;
+        }
+        s.start(Math.max(0, moment(c, when)));
+        sources.push(s);
+        await wait((when - performance.now()) / 1000 + buffer.duration + 0.15);
+        if (mine === job) quiet();
+        return;
+      }
+      const buffer = await ctx!.decodeAudioData(data);
+      if (mine !== job) return;
+      const s = new AudioBufferSourceNode(ctx!, { buffer });
+      s.connect(lips!.node);
+      lips!.say(`${hello(id)} `);
+      lips!.play();
+      s.start();
+      sources.push(s);
+      await wait(buffer.duration + lips!.lagSec + 0.15);
+    } catch (error) {
+      console.warn(error);
+      if (mine === job) tell('This voice did not load. Tap it once more.');
+    }
+    if (mine === job) quiet();
+  }
+  async function film(line: string) {
+    speaking = true;
+    speak.textContent = 'Stop';
+    step('talk');
+    const id = ++job,
+      stop = new AbortController(),
+      awake = await navigator.wakeLock?.request('screen').catch(() => undefined),
+      on = setInterval(() => {
+        if (id !== job) stop.abort();
+      }, 200);
+    try {
+      tell('Making the voice…');
+      await learn(voice);
+      const parts: Float32Array[] = [];
+      await new Promise<void>((ok, no) => {
+        hear = t => {
+          if (id !== job) return ok();
+          if (!('job' in t) || t.job !== job) return;
+          if ('failed' in t) return no(new Error(t.failed));
+          if ('sound' in t) parts.push(t.sound as Float32Array);
+          if ('end' in t) ok();
+        };
+        ask({ say: line, voice, job: id });
+      });
+      if (id !== job) return;
+      if (parts.reduce((a, p) => a + p.length, 0) > 24000 * 15) return tell('That is a bit long for a photo. Keep it under 15 seconds.');
+      filming = true;
+      began = 0;
+      if (navigator.maxTouchPoints > 1) {
+        speech?.terminate();
+        speech = undefined;
+        learnt.clear();
+      } // phones have little memory; the voice comes back by itself
+      load.hidden = false;
+      load.removeAttribute('value');
+      tell('Starting the face engine…');
+      const e = await facing();
+      if (id !== job) return;
+      const all = new Float32Array(parts.reduce((a, p) => a + p.length, 0));
+      parts.reduce((at, p) => (all.set(p, at), at + p.length), 0);
+      const film_ = await e.say(all, 24000, stop.signal);
+      if (id !== job) return;
+      URL.revokeObjectURL(made.src);
+      made.src = URL.createObjectURL(film_);
+      clip = new File([film_], 'my-avatar.mp4', { type: 'video/mp4' });
+      save.hidden = false;
+      made.hidden = false;
+      tell();
+      await made.play().catch(() => tell('Tap the picture to play.'));
+    } catch (error) {
+      if (id === job && (error as Error).message !== 'face') {
+        console.warn(error);
+        ready_ = undefined;
+        tell('That did not work. Check the connection and try again.');
+      }
+    } finally {
+      filming = false;
+      void awake?.release();
+      clearInterval(on);
+      load.hidden = true;
+      if (id !== job && !speaking && /photo to life|face engine|Looking at|Listening to|Making the voice/.test(news.textContent!)) tell();
+      if (id === job) speaking = false;
+      if (!speaking) speak.textContent = isMe(who_) ? 'Make it talk' : 'Speak';
+    }
+  }
+  let clip: File | undefined;
+  save.onclick = async () => {
+    if (navigator.canShare?.({ files: [clip!] }) && navigator.maxTouchPoints > 1)
+      return void navigator.share({ files: [clip!] }).catch(() => {});
+    Object.assign(document.createElement('a'), { href: made.src, download: clip!.name }).click();
+  };
+  made.onclick = () => {
+    void (made.paused ? made.play() : made.pause());
+  };
+
+  const sheetIs = () => document.documentElement.style.setProperty('--sheet', `${sheet.offsetHeight}px`);
+  sheetIs();
+  new ResizeObserver(sheetIs).observe(sheet);
+  let was = performance.now();
+  requestAnimationFrame(function tick(at) {
+    requestAnimationFrame(tick);
+    const dt = Math.min(100, at - was);
+    was = at;
+    if (lips && speaking) lips.update(dt);
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && !isMe(who_)) void (good ? quietly : loop).play().catch(() => {});
+  });
+  Object.assign(window, {
+    avatar: {
+      say,
+      ask: asks,
+      get talk() {
+        return { times, past, echo, ready: ready(), state: state.textContent, you: you.textContent, reply: reply.textContent };
+      },
+      step,
+      pick,
+      use,
+      lips: () => lips,
+      mouths,
+      face,
+      get stats() {
+        return stats;
+      },
+      get alive() {
+        return alive?.seen;
+      },
+      get speaking() {
+        return speaking;
+      },
+      setOwn(x: Float32Array) {
+        own = kept_(x);
+        if (!own) return false;
+        fresh = voice = `own-${Date.now().toString(36)}`;
+        owns.unshift({ id: fresh, name: 'My voice', at: Date.now() });
+        voices();
+        return true;
+      },
+      get mine() {
+        return { people: mine_, voices: owns, who: who_, voice };
+      },
+    },
+  });
+  people();
+  let first_ = 'mara';
+  try {
+    [mine_, owns] = await Promise.race([
+      Promise.all([keep.people(), keep.voices()]),
+      wait(3).then(() => {
+        throw new Error('store');
+      }),
+    ]);
+    const last = localStorage.getItem(LAST) ?? '';
+    if (me_(last) || PEOPLE[last]) first_ = last;
+    voices();
+  } catch (e) {
+    console.warn('keep', e);
+  }
+  await pick(first_);
+  // As an app: opens at once, works without a connection, and keeps what is one's own for longer.
+  if (!import.meta.env.DEV) void navigator.serviceWorker?.register(`${base}sw.js`).catch(e => console.warn('app', e));
+  const app = matchMedia('(display-mode: standalone)').matches || !!(navigator as { standalone?: boolean }).standalone,
+    add = $<HTMLButtonElement>('install');
+  addEventListener('beforeinstallprompt', e => {
+    e.preventDefault();
+    add.hidden = app;
+    add.onclick = () => {
+      add.hidden = true;
+      void (e as Event & { prompt(): Promise<void> }).prompt();
+    };
+  });
+  if (!app && /iPhone|iPad/.test(navigator.userAgent)) {
+    $('tip').hidden = false;
+    $('tip').textContent =
+      'To keep your people for good, first put this page on your Home Screen (Share, then Add to Home Screen) and make them there. In Safari itself they can be cleared after a week without a visit.';
+  }
+}
+// Where the answers of a talk come from.
+{
+  const url = $<HTMLInputElement>('brain-url'),
+    model = $<HTMLInputElement>('brain-model'),
+    key = $<HTMLInputElement>('brain-key'),
+    said = $('brain-said'),
+    c = chosen();
+  url.value = c?.url ?? '';
+  model.value = c?.model ?? '';
+  key.value = c?.key ?? '';
+  $('brain').onsubmit = async e => {
+    e.preventDefault();
+    if (!url.value.trim()) {
+      localStorage.removeItem(CHOICE);
+      said.textContent = 'Switched off.';
+      return;
+    }
+    localStorage.setItem(
+      CHOICE,
+      JSON.stringify({ url: url.value.trim(), model: model.value.trim() || undefined, key: key.value.trim() || undefined }),
+    );
+    said.textContent = 'Asking…';
+    try {
+      let a = '';
+      const out = await brain('Me')!('Say hello in one short sentence.', [], AbortSignal.timeout(20000));
+      for await (const x of typeof out === 'string' ? [out] : out) a += ` ${x}`;
+      said.textContent = a ? `It works. It says:${a}` : 'It answered nothing.';
+    } catch (error) {
+      said.textContent = `No answer (${String((error as Error).message ?? error).slice(0, 80)}). Check the address, and that it allows this website.`;
+    }
+  };
+}
+main().catch(e => {
+  console.error(e);
+  tell('The person could not be loaded. Reload the page to try again.');
+});
