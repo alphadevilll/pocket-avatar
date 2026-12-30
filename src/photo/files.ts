@@ -1,11 +1,9 @@
 // The files of the photo model: where from, how big, their SHA-256 and the layout they run best in.
 import { OWNS } from './own';
 import { ONE } from './one';
-import { asset } from '../assets';
+import { asset, maker } from '../assets';
 const HERE = 'photo/',
-  THEIRS =
-    import.meta.env.VITE_PHOTO_MODELS ??
-    'https://huggingface.co/suryatmodulus/talkinghead/resolve/bbd89cb39ad00effeb7c83511fb03611d59d0640/';
+  THEIRS = 'maker:';
 export const FPS = 25,
   HZ = 16000;
 export type Way = 'NCHW' | 'NHWC' | 'cpu';
@@ -39,7 +37,8 @@ export type Own = Exclude<keyof typeof OWNS, `${string}_`>;
 export const own = (who: string) => (who in OWNS && !who.endsWith('_') ? (who as Own) : undefined);
 export type Name = keyof typeof FILES | keyof typeof OWNS | keyof typeof ONE;
 export const about = (n: Name): readonly [string, number, string, Way] =>
-  ((o: readonly [string, number, string, Way]) => [/^https?:/.test(o[0]) ? o[0] : asset(o[0]), o[1], o[2], o[3]] as const)(
+  ((o: readonly [string, number, string, Way]) =>
+    [o[0].startsWith(THEIRS) ? maker('face', o[0].slice(THEIRS.length)) : asset(o[0]), o[1], o[2], o[3]] as const)(
     n in FILES ? FILES[n as keyof typeof FILES] : n in ONE ? ONE[n as keyof typeof ONE] : OWNS[n as keyof typeof OWNS],
   );
 /** The light drawing network (the makers' pruned one) only comes when a device is too slow for the sharp one. */

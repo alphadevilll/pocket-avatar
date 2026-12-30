@@ -1,5 +1,5 @@
 // Fetches every model, voice, character and runtime into a folder, for a website that should load nothing from anywhere else:
-//   npm run assets -- app/public/files        (about 570 MB)
+//   npm run assets -- app/public/files        (about 800 MB)
 //   VITE_ASSETS=./files/ npm run build:app    or, with the library, useAssets('/files/')
 import fs from 'node:fs';
 import path from 'node:path';
@@ -25,6 +25,30 @@ list.push(
     'npm/onnxruntime-web@1.31.1/dist',
     ['', '.jspi', '.asyncify'].map(k => `ort-wasm-simd-threaded${k}.wasm`),
   ),
+);
+// What comes unchanged from the pages of those who made it.
+const from = fs.readFileSync(new URL('../src/assets.ts', import.meta.url), 'utf8');
+const maker = (of, files) => files.map(f => [`makers/${of}/${f}`, new RegExp(`${of}: '(https:[^']+)'`).exec(from)[1] + f]);
+list.push(
+  ...maker('face', [
+    'web/motion_extractor.onnx',
+    'web/hubert_body.onnx',
+    'web/hubert_out.onnx',
+    'web/stitch.onnx',
+    'common/face_landmarker.task',
+    'common/defaults.npz',
+    'common/defaults.json',
+  ]),
+  ...maker('voice', [
+    'bos_before_voice.npy',
+    'flow_lm_flow.onnx',
+    'flow_lm_main_int8.onnx',
+    'mimi_decoder.onnx',
+    'mimi_encoder.onnx',
+    'text_conditioner.onnx',
+    'tokenizer.model',
+  ]),
+  ...maker('ears', ['en-es-it-pt.tzf.gz', 'silero_vad.onnx.gz']),
 );
 let done = 0;
 await Promise.all(

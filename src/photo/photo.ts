@@ -102,7 +102,8 @@ export class PhotoAvatar {
       await this.watch('packages', py.loadPackage(['numpy', 'opencv-python']));
       await Promise.all(
         PY.map(async f => {
-          const r = await fetch(asset(`photo/py/${f}`)),
+          const from = asset(`photo/py/${f}`),
+            r = await fetch(from).catch(() => fetch(from)),
             to = `/home/pyodide/${f}`;
           if (!r.ok) throw new Error(`load ${f}`);
           const b = new Uint8Array(await r.arrayBuffer());

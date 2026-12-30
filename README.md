@@ -9,7 +9,7 @@
 One photo becomes somebody who speaks, listens and answers, at 60 pictures a second.<br>
 The network that draws every face is **2.1 MB**.
 
-[**Try it now**](https://darlow.me/avatar) · [Watch the film](docs/pocket-avatar.mp4) · [Put it in your app](#put-it-in-your-app) · [Models](https://huggingface.co/darlow/pocket-avatar)
+[**Try it now**](https://darlow.me/avatar) · [Watch the film](https://cdn.jsdelivr.net/gh/kerpopule/pocket-avatar@1.0.0/docs/pocket-avatar.mp4) · [Put it in your app](#put-it-in-your-app) · [Models](https://huggingface.co/darlow/pocket-avatar)
 
 [![Stars](https://img.shields.io/github/stars/kerpopule/pocket-avatar?style=for-the-badge&color=ffc35c&labelColor=14131a)](https://github.com/kerpopule/pocket-avatar/stargazers)
 [![Code: Apache 2.0](https://img.shields.io/badge/code-Apache_2.0-ff8f5c?style=for-the-badge&labelColor=14131a)](LICENSE)
@@ -20,7 +20,7 @@ The network that draws every face is **2.1 MB**.
 
 ## See it
 
-<a href="docs/pocket-avatar.mp4"><img src="docs/film.jpg" width="100%" alt="Watch the film, 71 seconds, with sound"></a>
+<a href="https://cdn.jsdelivr.net/gh/kerpopule/pocket-avatar@1.0.0/docs/pocket-avatar.mp4"><img src="docs/film.jpg" width="100%" alt="Watch the film, 71 seconds, with sound"></a>
 
 <table>
 <tr>
@@ -100,12 +100,14 @@ npm run app      # the whole app, as on darlow.me/avatar
 npm run build:app      # app-dist/ goes on any web space, no server needed
 ```
 
-The models come from Hugging Face. To load nothing from anywhere else, fetch them first (about 570 MB; a visitor only loads what is used):
+The models come from Hugging Face. To load nothing from anywhere else, fetch them first (about 800 MB; a visitor only loads what is used):
 
 ```bash
 npm run assets -- app/public/files
 VITE_ASSETS=./files/ npm run build:app
 ```
+
+With the library instead of the app: `useAssets('/files/')` before the first avatar.
 
 ### Where the answers come from
 

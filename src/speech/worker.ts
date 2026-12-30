@@ -1,6 +1,6 @@
 // Pocket TTS (Kyutai, CC BY 4.0) in the browser, on a thread of its own: a voice from some seconds of speech, and any
 // sentence in it. Models: its 18M version as ONNX, by vidalmaxime (CC BY 4.0). The recording never leaves this thread.
-import { runtime as from } from '../assets';
+import { runtime as from, maker, told as told_ } from '../assets';
 import * as ort from 'onnxruntime-web/wasm';
 import mjs from '../ort/ort-wasm-simd-threaded.mjs?url';
 import { readPieces, toPieces } from './pieces';
@@ -22,9 +22,6 @@ export type Tell =
   | { job: number; sound: Float32Array }
   | { job: number; end: true };
 
-const FROM =
-  import.meta.env.VITE_SPEECH ??
-  'https://huggingface.co/maxime/pocket-tts-18m-onnx/resolve/9b874ef8e0be4a95a352a0fe0455e064e75404e0/english_18m_refl_2026-10/';
 const FILES: Record<string, [number, string]> = {
   // bytes, SHA-256
   'bos_before_voice.npy': [2176, 'd97e3da56daa983e0413ba4ef0658f5a62882b3096ad55e8c84508924c5fc2d4'],
@@ -60,7 +57,8 @@ function files<T extends string[]>(...names: T) {
   return Promise.all(names.map(n => file(n, add)));
 }
 async function file(name: string, add: (n: number) => void) {
-  const url = FROM + name,
+  await told_;
+  const url = maker('voice', name),
     [size, sum] = FILES[name],
     store = await self.caches?.open('speech-model').catch(() => undefined),
     kept = await store?.match(url);

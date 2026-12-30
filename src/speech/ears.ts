@@ -1,14 +1,12 @@
 // Understands what a visitor says, on their own device and on a thread of its own: TinyASR by Telegram (Apache 2.0), its own
 // WebAssembly engine and the English, Spanish, Italian and Portuguese pack. 16 kHz mono in, words out. The sound never leaves this thread.
-import '../assets';
+import { maker, told as told_ } from '../assets';
 import plain from './tiny/tinyasr.wasm?url';
 import relaxed from './tiny/tinyasr-relaxed.wasm?url';
 
 export type Listen = { load: true } | { sound: Float32Array; job: number };
 export type Heard = { share: number } | { ready: true } | { job: number; words: string } | { failed: string; job?: number };
 
-const FROM =
-  import.meta.env.VITE_EARS ?? 'https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/';
 const FILES: [string, number, string][] = [
   // bytes, SHA-256
   ['en-es-it-pt.tzf.gz', 32201841, '7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20'],
@@ -27,7 +25,8 @@ const add = (n: number) => {
   }
 };
 async function file([name, size, sum]: (typeof FILES)[number]) {
-  const url = FROM + name,
+  await told_;
+  const url = maker('ears', name),
     store = await self.caches?.open('speech-model').catch(() => undefined),
     kept = await store?.match(url);
   if (kept) {

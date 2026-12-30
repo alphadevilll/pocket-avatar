@@ -6,6 +6,12 @@ const CDN = {
   vision: 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.3/wasm/',
   ort: 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/',
 };
+/** Models that come unchanged from the pages of those who made them. */
+export const MAKERS = {
+  face: 'https://huggingface.co/suryatmodulus/talkinghead/resolve/bbd89cb39ad00effeb7c83511fb03611d59d0640/',
+  voice: 'https://huggingface.co/maxime/pocket-tts-18m-onnx/resolve/9b874ef8e0be4a95a352a0fe0455e064e75404e0/english_18m_refl_2026-10/',
+  ears: 'https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/',
+};
 const page = typeof document !== 'undefined';
 let base = import.meta.env.VITE_ASSETS || HUB;
 
@@ -16,6 +22,8 @@ export function useAssets(folder: string) {
 export const asset = (path = '') => (page ? new URL(base + path, location.href).href : base + path);
 /** Programs of others (Python, the face finder, what runs the networks): from jsDelivr, or from `photo/run/` in your folder. */
 export const runtime = (of: keyof typeof CDN) => (base === HUB ? CDN[of] : asset('photo/run/'));
+/** One of the makers' own files; with a folder of your own from `makers/` in it. */
+export const maker = (of: keyof typeof MAKERS, file: string) => (base === HUB ? MAKERS[of] + file : asset(`makers/${of}/${file}`));
 
 /** Starts a thread and tells it the address, before anything else. A thread may not come from another website, but it may import from one. */
 export function crew(program: string) {
