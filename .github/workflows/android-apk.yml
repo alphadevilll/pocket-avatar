@@ -68,7 +68,7 @@ jobs:
               marker = "    <application"
               if marker not in text:
                   raise SystemExit("Could not locate application element in AndroidManifest.xml")
-              text = text.replace(marker, "\\n".join(missing) + "\\n" + marker, 1)
+              text = text.replace(marker, "\n".join(missing) + "\n" + marker, 1)
               manifest.write_text(text)
           for permission in ("android.permission.CAMERA", "android.permission.RECORD_AUDIO"):
               if permission not in manifest.read_text():
