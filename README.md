@@ -196,10 +196,10 @@ Use it at work, change it, build a product on it, earn millions with it. Nothing
 
 A star helps others find it.
 
-<a href="https://star-history.com/#kerpopule/pocket-avatar&Date">
+<a href="https://github.com/kerpopule/pocket-avatar/stargazers">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=kerpopule/pocket-avatar&type=Date&theme=dark">
-    <img alt="Stars over time" src="https://api.star-history.com/svg?repos=kerpopule/pocket-avatar&type=Date" width="100%">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/kerpopule/pocket-avatar/stars/stars-dark.svg">
+    <img alt="Stars over time" src="https://raw.githubusercontent.com/kerpopule/pocket-avatar/stars/stars.svg" width="100%">
   </picture>
 </a>
 

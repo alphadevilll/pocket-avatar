@@ -2,11 +2,14 @@
 import { able } from './brain';
 import { fill, gone, MODELS, whole, type Kind } from './stock';
 export type Mind = 'net' | Kind;
-const KEEP = 'avatar-mind',
+declare const __BUILD__: string;
+const ALL = 'avatar-mind-all',
+  KEEP = 'avatar-mind',
   TRY = 'avatar-mind-try',
   $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 /** Voices, ears, faces and the page itself: what comes along so that nothing needs a connection. */
 const REST = 480e6;
+const GOING = 'You can go on using the page. Keep it open; if the connection breaks, it goes on where it stopped.';
 const gb = (n: number) => (n > 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.round(n / 1e6)} MB`);
 const get = (k: string) => {
     try {
@@ -40,11 +43,11 @@ export async function choice({
     list = $('brains'),
     say = $('brain-say');
   const KINDS: Kind[] = phone ? ['small'] : ['small', 'big'],
-    here = new Set<Kind>();
+    here = new Set<Kind>(); // here: with voices and people, not only the model
   let mind: Mind = 'net',
     busy: { k: Kind; stop: AbortController; part: number } | undefined,
     can = true;
-  for (const k of ['small', 'big'] as const) if (await whole(k)) here.add(k);
+  for (const k of ['small', 'big'] as const) if ((await whole(k)) && (get(ALL) || get(KEEP) === k)) here.add(k);
   const was = get(KEEP) as Mind | null;
   if (was && was !== 'net' && here.has(was)) mind = was;
   if (mind !== 'net' && get(TRY)) {
@@ -77,7 +80,7 @@ export async function choice({
   async function load(k: Kind) {
     if (busy) return;
     const it = (busy = { k, stop: new AbortController(), part: 0 });
-    say.textContent = 'You can go on using the page. If it breaks off, it continues where it stopped.';
+    say.textContent = GOING;
     draw();
     const awake = await navigator.wakeLock?.request('screen').catch(() => undefined),
       show = (part: number) => {
@@ -93,10 +96,43 @@ export async function choice({
         throw new DOMException('full', 'QuotaExceededError');
       await navigator.storage?.persist?.().catch(() => false);
       const all = MODELS[k].size + REST;
-      await fill(k, n => show(n / all), it.stop.signal);
-      await others(p => show((MODELS[k].size + REST * p) / all), it.stop.signal);
+      // It goes on by itself when the connection breaks, or the phone sleeps in between; all that is here already is skipped.
+      for (let empty = 0; ;) {
+        const before = it.part;
+        try {
+          await fill(k, n => show(n / all), it.stop.signal);
+          await others(p => show((MODELS[k].size + REST * p) / all), it.stop.signal);
+          break;
+        } catch (e) {
+          if (it.stop.signal.aborted || (e as Error).name === 'QuotaExceededError') throw e;
+          empty = it.part > before + 0.002 ? 0 : empty + 1;
+          if (empty > 5) throw e;
+          console.warn('brain', e);
+          say.textContent = navigator.onLine
+            ? 'The connection broke. It goes on by itself in a moment…'
+            : 'There is no internet right now. It goes on by itself when it is back.';
+          await new Promise<void>(ok => {
+            const t = setTimeout(ok, navigator.onLine ? 1500 * 2 ** empty : 600e3);
+            for (const [at, w] of [
+              [window, 'online'],
+              [it.stop.signal, 'abort'],
+            ] as [EventTarget, string][])
+              at.addEventListener(
+                w,
+                () => {
+                  clearTimeout(t);
+                  ok();
+                },
+                { once: true },
+              );
+          });
+          if (it.stop.signal.aborted) return;
+          say.textContent = GOING;
+        }
+      }
       if (it.stop.signal.aborted) return;
       here.add(k);
+      set(ALL, __BUILD__);
       busy = undefined;
       say.textContent = 'Ready. From now on they think on this device, also in airplane mode.';
       choose(k, true);
@@ -154,7 +190,7 @@ export async function choice({
           const b = Object.assign(document.createElement('button'), {
             type: 'button',
             className: got ? 'less' : 'main wide',
-            textContent: got ? 'Delete the download' : `Download (${gb(MODELS[m].size + (here.size ? 0 : REST))})`,
+            textContent: got ? 'Delete the download' : `Download (${gb(MODELS[m].size + (get(ALL) || here.size ? 0 : REST))})`,
             disabled: !!busy,
           });
           b.onclick = async () => {
@@ -172,6 +208,15 @@ export async function choice({
     );
   }
   $('brain-end').onclick = () => box.close();
+  // A new version of the page has new files: they are fetched quietly, so that it still works without a connection.
+  if (mind !== 'net' && get(ALL) !== __BUILD__)
+    setTimeout(() => {
+      if (navigator.onLine && !busy)
+        void others(() => {}, new AbortController().signal).then(
+          () => set(ALL, __BUILD__),
+          e => console.warn('others', e),
+        );
+    }, 25e3);
   return {
     get mind() {
       return mind;

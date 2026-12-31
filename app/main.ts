@@ -2242,13 +2242,24 @@ async function main() {
           }),
         );
     for (const id of Object.keys(VOICES)) jobs.push(() => fetch(asset(`say/${id}.m4a`)).then(a => a.arrayBuffer()));
+    /** One that fails is asked for again. */
+    const again = async <T>(j: () => Promise<T>): Promise<T> => {
+      for (let turn = 0; ; turn++) {
+        halt();
+        try {
+          return await j();
+        } catch (e) {
+          if (turn > 3) throw e;
+          await wait(0.5 * 2 ** turn);
+        }
+      }
+    };
     const n = jobs.length;
     let done = 0;
     await Promise.all(
       [0, 1, 2, 3].map(async () => {
         for (let j; (j = jobs.shift());) {
-          halt();
-          await j();
+          await again(j);
           share((0.25 * ++done) / n);
         }
       }),
@@ -2281,9 +2292,11 @@ async function main() {
       ];
     for (const [i, u] of list.entries()) {
       halt();
-      const a = await fetch(u);
-      if (!a.ok) throw new Error(`load ${u}`);
-      await a.arrayBuffer();
+      await again(async () => {
+        const a = await fetch(u);
+        if (!a.ok) throw new Error(`load ${u}`);
+        await a.arrayBuffer();
+      });
       share(0.85 + (0.15 * (i + 1)) / list.length);
     }
   }
