@@ -79,6 +79,7 @@ async function have(k: Kind) {
 }
 export const whole = async (k: Kind) => {
   try {
+    if (nativeFolder()) return (await have(k)).length === all(MODELS[k]).length;
     return (await caches.has(`brain-${k}-${MODELS[k].rev.slice(0, 8)}`)) && (await have(k)).length === all(MODELS[k]).length;
   } catch {
     return false;
