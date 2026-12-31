@@ -100,7 +100,7 @@ export async function choice({
     ],
     big: [
       'On this device, large model',
-      `Larger and more demanding (1.31 GB). Intended for computers and supported tablets; unavailable on phones.`,
+      `Larger model (1.31 GB download). It needs substantially more working memory than the download size and a compatible WebGPU device. You can try it on this phone; actual performance depends on available RAM and browser support.`,
     ],
   };
   function choose(m: Mind, fresh = false) {
@@ -196,7 +196,7 @@ export async function choice({
           got = m === 'net' || here.has(m),
           loading = busy?.k === m;
         row.className = 'brain';
-        Object.assign(pick, { type: 'button', role: 'radio', ariaChecked: String(mind === m), disabled: m !== 'net' && (!can || (phone && m === 'big')) });
+        Object.assign(pick, { type: 'button', role: 'radio', ariaChecked: String(mind === m), disabled: m !== 'net' && !can });
         pick.append(
           Object.assign(document.createElement('b'), { textContent: TEXT[m][0] }),
           Object.assign(document.createElement('span'), { textContent: TEXT[m][1] }),
@@ -227,8 +227,8 @@ export async function choice({
           const b = Object.assign(document.createElement('button'), {
             type: 'button',
             className: got ? 'less' : 'main wide',
-            textContent: phone && m === 'big' ? 'Available on supported tablets / computers' : got ? 'Delete the download' : `Download (${gb(MODELS[m].size + (get(ALL) || here.size ? 0 : REST))})`,
-            disabled: !!busy || (phone && m === 'big'),
+            textContent: got ? 'Delete the download' : `Download (${gb(MODELS[m].size + (get(ALL) || here.size ? 0 : REST))})`,
+            disabled: !!busy,
           });
           b.onclick = async () => {
             if (!got) return void load(m);
