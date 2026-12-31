@@ -33,19 +33,15 @@ jobs:
 
       - name: Create Capacitor configuration
         run: |
-          cat > capacitor.config.ts <<'EOF'
-          import type { CapacitorConfig } from '@capacitor/cli';
-
-          const config: CapacitorConfig = {
-            appId: 'com.alphadevilll.pocketavatar',
-            appName: 'Pocket Avatar',
-            webDir: 'app-dist',
-            android: {
-              allowMixedContent: false
+          cat > capacitor.config.json <<'EOF'
+          {
+            "appId": "com.alphadevilll.pocketavatar",
+            "appName": "Pocket Avatar",
+            "webDir": "app-dist",
+            "android": {
+              "allowMixedContent": false
             }
-          };
-
-          export default config;
+          }
           EOF
 
       - name: Add Android platform
