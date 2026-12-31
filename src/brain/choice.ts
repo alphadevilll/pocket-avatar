@@ -1,6 +1,7 @@
 // The window "Who does the thinking?": over the internet, or on this device, downloaded once.
 import { able } from './brain';
-import { chooseDataFolder, selectedDataFolder, fill, gone, MODELS, whole, type Kind } from './stock';
+import { fill, gone, MODELS, whole, type Kind } from './stock';
+import { getDataFolder, pickDataFolder, restoreModelFromFolder, saveModelToFolder } from './android-storage';
 export type Mind = 'net' | Kind;
 declare const __BUILD__: string;
 const ALL = 'avatar-mind-all',
@@ -46,13 +47,25 @@ export async function choice({
     const folder = document.createElement('button');
     folder.type = 'button';
     folder.className = 'less wide';
-    const currentFolder = selectedDataFolder();
+    const currentFolder = getDataFolder();
     folder.textContent = currentFolder ? `Download folder: ${currentFolder.name || 'selected'}` : 'Choose download folder (keeps model files outside the APK)';
     folder.onclick = async () => {
       try {
-        const picked = await chooseDataFolder();
+        const picked = await pickDataFolder();
         folder.textContent = `Download folder: ${picked.name || 'selected'}`;
-        say.textContent = 'New model downloads will be saved in this folder. Previously downloaded browser data is not moved automatically.';
+        say.textContent = 'Checking this folder for saved Pocket Avatar models…';
+        let restored = false;
+        for (const kind of ['small', 'big'] as const) {
+          if (here.has(kind)) continue;
+          if (await restoreModelFromFolder(picked, kind)) {
+            here.add(kind);
+            restored = true;
+          }
+        }
+        draw();
+        say.textContent = restored
+          ? 'Existing model data found and imported. You can use it without downloading again.'
+          : 'Folder selected. New model downloads will be copied here when they finish.';
       } catch (e) {
         console.warn('folder', e);
         say.textContent = 'Folder selection was cancelled or unavailable. Existing downloads are unchanged.';
@@ -120,6 +133,11 @@ export async function choice({
         try {
           await fill(k, n => show(n / all), it.stop.signal);
           await others(p => show((MODELS[k].size + REST * p) / all), it.stop.signal);
+          const folder = getDataFolder();
+          if (folder) {
+            say.textContent = 'Download complete. Copying the model into your selected Android folder…';
+            await saveModelToFolder(folder, k, p => show((MODELS[k].size + REST + MODELS[k].size * p * 0.001) / all));
+          }
           break;
         } catch (e) {
           if (it.stop.signal.aborted || (e as Error).name === 'QuotaExceededError') throw e;
