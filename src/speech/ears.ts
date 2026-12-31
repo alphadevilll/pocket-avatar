@@ -113,8 +113,9 @@ async function start() {
     x.tinyasr_file_free(f);
     return words
       .join(' ')
-      .replace(/\s*(\.\.\.|…)/g, '.')
-      .trim();
+      .replace(/\s*(\.\.\.|…)/g, '…')
+      .trim()
+      .replace(/…(?!$)/g, '.');
   };
 }
 let engine: ReturnType<typeof start> | undefined;

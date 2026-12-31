@@ -80,7 +80,7 @@ const talk = await avatar.converse({
 | `createAvatar(element, options)` | `character`, `photo` (file, picture or address), `voice`, `credit`, `label`, `progress` |
 | `avatar.speak(text)` | Says it. Also takes a stream of text, so it can begin before an answer is complete |
 | `avatar.play(sound)` | The lips follow any recording, in any language |
-| `avatar.converse({ brain })` | Listens, answers, nods while you speak, and can be interrupted |
+| `avatar.converse({ brain })` | Listens, lets you think in the middle of a sentence, answers, nods while you speak, and can be interrupted |
 | `avatar.film(text)` | An MP4 of it |
 | `avatar.change({ photo })` | Somebody else, or another voice |
 | `avatar.stop()`, `avatar.destroy()` | |

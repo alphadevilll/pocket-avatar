@@ -4,6 +4,9 @@ import ears_ from './speech/ears.ts?worker&url';
 import type { Heard, Listen } from './speech/ears';
 
 const TAP = `class Tap extends AudioWorkletProcessor{constructor(){super();this.b=new Float32Array(1024);this.n=0}process(i){const x=i[0][0];if(x){this.b.set(x,this.n);if((this.n+=x.length)>=1024){this.port.postMessage(this.b.slice());this.n=0}}return true}}registerProcessor('tap',Tap)`;
+type Guess = { n: number; words: Promise<string>; open: boolean | undefined };
+/** So long is waited for the rest of an unfinished sentence, in thousandths of a second. */
+const THINK = 2200;
 let worker: Worker | undefined,
   count = 0,
   told: (h: Heard) => void = () => {};
@@ -71,6 +74,13 @@ async function understand(x: Float32Array, rate: number) {
   });
 }
 
+/** Is somebody still in the middle of a sentence? The ears write "…" when it sounds unfinished. They also do that with short answers ("Okay…"), so those need a last word that hangs in the air.
+ *  With 399 recordings of people (outside/turns): of the finished ones 1 to 3 in 100 are taken for unfinished, of the others 8 in 10 are found. */
+export const unfinished = (w: string) =>
+  (/…$/.test(w) && w.split(/\s+/).length > 5) ||
+  /\b(and|or|but|because|the|an?|my|your|um|uh)[.,…]*$/i.test(w) ||
+  /\b(to|of|if|with|for|just|like|was|were|is|are|do|does|can|i'm|so)…$/i.test(w);
+
 export interface Ear {
   stop(): void;
 }
@@ -96,7 +106,8 @@ export async function listen(
   source.connect(low).connect(tap).connect(ctx.destination); // its output is silent; without a way out some browsers stop it
   const ms = (1024 / ctx.sampleRate) * 1000,
     keep = Math.ceil(150 / ms),
-    most = 20000 / ms;
+    most = 20000 / ms,
+    longish = 12000 / ms;
   let trial = 0,
     before: Float32Array[] = [],
     said: Float32Array[] | null = null,
@@ -106,7 +117,9 @@ export async function listen(
     voiced = 0,
     nodded = 0,
     began = 0,
-    guess: { n: number; words: Promise<string> } | undefined;
+    guess: Guess | undefined,
+    parts: Promise<string>[] = [],
+    total = 0;
   const whole = () => {
     const l = said!,
       x = new Float32Array(l.length * 1024);
@@ -135,6 +148,8 @@ export async function listen(
       voiced = up;
       up = 0;
       began = performance.now();
+      parts = [];
+      total = 0;
       guess = undefined;
       nodded = 0;
       trial = bar > 1 ? 1 : 0; // it speaks itself right now: listen a moment before stopping it
@@ -143,9 +158,15 @@ export async function listen(
     }
     said.push(data);
     if (r > Math.max(0.006, floor * 2.2)) {
+      if (guess && down > 320 && said.length > longish) {
+        parts.push(guess.words);
+        said = said.slice(-keep);
+        guess = undefined;
+      } // a long talk is understood piece by piece, cut where they paused
       down = 0;
       voiced += ms;
     } else down += ms;
+    total += ms;
     if (trial) {
       if (trial === 1 && (said.length * ms > 1300 || down > 320)) {
         const mine = said;
@@ -170,18 +191,54 @@ export async function listen(
       on.pause();
     }
     if (down > 320 && voiced > 150 && (!guess || guess.n !== voiced)) {
-      guess = { n: voiced, words: understand(whole(), ctx.sampleRate) };
-      guess.words.catch(() => {});
-    } // while they may be done
-    if (down < 700 && said.length < most) return;
-    const words = guess?.n === voiced ? guess.words : understand(whole(), ctx.sampleRate),
+      // while they may be done
+      const g: Guess = { n: voiced, words: understand(whole(), ctx.sampleRate), open: undefined };
+      guess = g;
+      g.words.then(
+        w => {
+          g.open = unfinished(w);
+        },
+        () => {
+          g.open = false;
+        },
+      );
+    }
+    if (down < 700) {
+      if (said.length < most) return;
+      if (total < 60000) {
+        // no pause for long: go on in the next piece, unless it is only noise
+        const p = understand(whole(), ctx.sampleRate),
+          mine = began;
+        parts.push(p);
+        said = [];
+        guess = undefined;
+        p.then(
+          w => {
+            if (said && began === mine && !/[\p{L}\p{N}]/u.test(w)) {
+              said = null;
+              before = [];
+              on.words('', mine);
+            }
+          },
+          () => {},
+        );
+        return;
+      }
+    } else if (guess?.n === voiced && guess.open !== false && down < THINK) return; // they are thinking, or that is not known yet
+    const all = [...parts, guess?.n === voiced ? guess.words : understand(whole(), ctx.sampleRate)],
       short = voiced < 180,
       at = began;
     said = null;
     guess = undefined;
     if (short) return on.words('', at);
-    words.then(
-      w => on.words(/[\p{L}\p{N}]/u.test(w) ? w : '', at),
+    Promise.all(all).then(
+      l => {
+        const w = l
+          .map((x, i) => (i < l.length - 1 ? x.replace(/…$/, '') : x.replace(/…$/, '.')))
+          .filter(x => /[\p{L}\p{N}]/u.test(x))
+          .join(' ');
+        on.words(w, at);
+      },
       e => on.failed(String((e as Error)?.message ?? e)),
     );
   };
