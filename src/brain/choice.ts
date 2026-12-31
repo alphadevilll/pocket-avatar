@@ -67,8 +67,9 @@ export async function choice({
           ? 'Existing model data found and imported. You can use it without downloading again.'
           : 'Folder selected. New model downloads will be copied here when they finish.';
       } catch (e) {
-        console.warn('folder', e);
-        say.textContent = 'Folder selection was cancelled or unavailable. Existing downloads are unchanged.';
+        console.error('Pocket Avatar folder picker failed:', e);
+        const detail = e instanceof Error ? e.message : String(e ?? 'Unknown Android error');
+        say.textContent = `Android folder picker error: ${detail}. Existing downloads are unchanged.`;
       }
     };
     list.before(folder);
