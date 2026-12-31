@@ -22,11 +22,8 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: Install project dependencies
-        run: npm ci
-
-      - name: Install Capacitor and persistent folder storage
-        run: npm install --no-save @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @daniele-rolli/capacitor-scoped-storage@0.1.0
+      - name: Install project dependencies including native Android storage plugin
+        run: npm install
 
       - name: Build Pocket Avatar web app
         run: npm run build:app
@@ -47,8 +44,11 @@ jobs:
       - name: Add Android platform
         run: npx cap add android
 
-      - name: Sync web app to Android
-        run: npx cap sync android
+      - name: Sync web app and register native plugins
+        run: |
+          npx cap sync android
+          npx cap ls android
+          grep -R '"name": "ScopedStorage"' android/app/src/main/assets/capacitor.plugins.json
 
       - name: Set up Java 21
         uses: actions/setup-java@v4
