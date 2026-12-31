@@ -136,7 +136,7 @@ export async function choice({
           const folder = getDataFolder();
           if (folder) {
             say.textContent = 'Download complete. Copying the model into your selected Android folder…';
-            await saveModelToFolder(folder, k, p => show((MODELS[k].size + REST + MODELS[k].size * p * 0.001) / all));
+            await saveModelToFolder(folder, k, p => { say.textContent = `Copying model to Android folder: ${Math.floor(p * 100)}%`; });
           }
           break;
         } catch (e) {
