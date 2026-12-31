@@ -55,6 +55,14 @@ export function ears(share: (part: number) => void, lost: (why: string) => void)
   worker.onerror = e => broke(e.message || 'The thread ended');
   worker.postMessage({ load: true } satisfies Listen);
 }
+/** Ends the ears, for the room they take; they come back with ears(). */
+export function deafen() {
+  for (const a of asked.values()) a.no(new Error('ears'));
+  asked.clear();
+  worker?.terminate();
+  worker = undefined;
+  tries = 0;
+}
 async function understand(x: Float32Array, rate: number) {
   const n = Math.ceil((x.length / rate) * 16000),
     c = new OfflineAudioContext(1, n, 16000),

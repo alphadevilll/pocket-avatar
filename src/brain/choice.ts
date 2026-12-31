@@ -221,6 +221,10 @@ export async function choice({
     get mind() {
       return mind;
     },
+    /** Is something being downloaded? */
+    get busy() {
+      return !!busy;
+    },
     get local(): Kind | undefined {
       return mind === 'net' ? undefined : mind;
     },

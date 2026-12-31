@@ -276,6 +276,8 @@ export class PhotoAvatar {
       this.avatar = undefined;
       throw /face/.test(String(e)) ? new Error('face') : e;
     }
+    // Starting the outline tool takes about 600 MB for a moment (measured in Safari's engine); a phone gets it back before the networks come.
+    if (navigator.maxTouchPoints > 1 && !own && !made) await this.watch('room', new Promise(ok => setTimeout(ok, 1500)));
     this.from = this.known = undefined;
     const fetched = async (names: readonly Name[]) => {
       // into the browser's store, while the bar is there
@@ -369,6 +371,7 @@ export class PhotoAvatar {
       const views = this.avatar.looks(looks(net)) as { big: Uint8Array },
         seen = await this.person(views.big),
         who = seen && this.blurred?.done ? sharper(views.big, seen) : seen;
+      if (navigator.maxTouchPoints > 1) this.home(); // the first two networks go before the big one comes
       this.one = (await this.work({
         read: { look, ...views, who, kp_t: t?.kp_t, smile, open: second, lean: navigator.maxTouchPoints > 1 },
       })) as Told;
