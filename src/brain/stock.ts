@@ -33,7 +33,7 @@ const store = async (k: Kind) => {
   if (!folder) return cacheStore(k);
   return {
     async put(key: string, response: Response) {
-      const u = new URL(key), f = decodeURIComponent(u.pathname.slice(1)), i = Number(u.searchParams.get(''));
+      const u = new URL(key), f = decodeURIComponent(u.pathname.slice(1)), i = Number(u.search.slice(1));
       const path = nativePath(k, f, i);
       const bytes = new Uint8Array(await response.arrayBuffer());
       let binary = '';
