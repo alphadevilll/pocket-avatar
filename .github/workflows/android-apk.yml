@@ -48,7 +48,7 @@ jobs:
         run: |
           npx cap sync android
           npx cap ls android
-          grep -R '"name": "ScopedStorage"' android/app/src/main/assets/capacitor.plugins.json
+          grep -R -q 'capacitor-scoped-storage' android/app/src/main/assets/capacitor.plugins.json
 
       - name: Set up Java 21
         uses: actions/setup-java@v4
