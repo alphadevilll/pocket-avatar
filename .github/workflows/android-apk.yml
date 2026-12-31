@@ -25,11 +25,11 @@ jobs:
       - name: Install project dependencies
         run: npm ci
 
+      - name: Install Capacitor and persistent folder storage
+        run: npm install --no-save @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @daniele-rolli/capacitor-scoped-storage@0.1.0
+
       - name: Build Pocket Avatar web app
         run: npm run build:app
-
-      - name: Install Capacitor Android tooling
-        run: npm install --no-save @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
 
       - name: Create Capacitor configuration
         run: |
