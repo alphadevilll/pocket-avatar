@@ -1,12 +1,61 @@
 // The models that answer on the visitor's own device: fetched in pieces of 16 MB, each checked and kept in the browser's own store.
 // A download that is broken off goes on where it stopped. Nothing is loaded from anywhere else afterwards.
 import { hub } from '../assets';
+import { ScopedStorage, type FolderRef } from '@daniele-rolli/capacitor-scoped-storage';
 import LIST from './files.json';
 export type Kind = 'small' | 'big';
 type Model = { name: string; rev: string; size: number; files: Record<string, [number, string[]]> };
 export const MODELS = LIST.models as unknown as Record<Kind, Model>;
 const PIECE = LIST.piece,
-  store = (k: Kind) => caches.open(`brain-${k}-${MODELS[k].rev.slice(0, 8)}`);
+  FOLDER_KEY = 'pocket-avatar-data-folder',
+  nativeFolder = (): FolderRef | undefined => {
+    try {
+      const saved = localStorage.getItem(FOLDER_KEY);
+      return saved ? (JSON.parse(saved) as FolderRef) : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+
+export async function chooseDataFolder() {
+  const result = await ScopedStorage.pickFolder();
+  localStorage.setItem(FOLDER_KEY, JSON.stringify(result.folder));
+  return result.folder;
+}
+export function selectedDataFolder() {
+  return nativeFolder();
+}
+const nativePath = (k: Kind, f: string, i: number) =>
+  `brain/${k}/${MODELS[k].rev.slice(0, 8)}/${f}/${i}.bin`;
+const cacheStore = (k: Kind) => caches.open(`brain-${k}-${MODELS[k].rev.slice(0, 8)}`);
+const store = async (k: Kind) => {
+  const folder = nativeFolder();
+  if (!folder) return cacheStore(k);
+  return {
+    async put(key: string, response: Response) {
+      const u = new URL(key), f = decodeURIComponent(u.pathname.slice(1)), i = Number(u.searchParams.get(''));
+      const path = nativePath(k, f, i);
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      let binary = '';
+      const step = 0x8000;
+      for (let at = 0; at < bytes.length; at += step)
+        binary += String.fromCharCode(...bytes.subarray(at, at + step));
+      const parent = path.slice(0, path.lastIndexOf('/'));
+      await ScopedStorage.mkdir({ folder, path: parent, recursive: true });
+      await ScopedStorage.writeFile({ folder, path, data: btoa(binary), encoding: 'base64', mimeType: 'application/octet-stream' });
+    },
+    async match(key: string) {
+      const u = new URL(key), f = decodeURIComponent(u.pathname.slice(1)), i = Number(u.searchParams.get(''));
+      const path = nativePath(k, f, i);
+      const exists = await ScopedStorage.exists({ folder, path });
+      if (!exists.exists) return undefined;
+      const result = await ScopedStorage.readFile({ folder, path, encoding: 'base64' });
+      const binary = atob(result.data), bytes = new Uint8Array(binary.length);
+      for (let n = 0; n < binary.length; n++) bytes[n] = binary.charCodeAt(n);
+      return new Response(bytes);
+    }
+  };
+};
 const from = (m: Model, f: string) => hub(m.name, m.rev, f),
   key = (f: string, i: number) => `https://brain.local/${f}?${i}`;
 const all = (m: Model) =>
@@ -16,7 +65,15 @@ const all = (m: Model) =>
 
 /** How much of it is here, in bytes. */
 async function have(k: Kind) {
-  const c = await store(k),
+  const folder = nativeFolder();
+  if (folder) {
+    const pieces = await Promise.all(all(MODELS[k]).map(async p => {
+      const exists = await ScopedStorage.exists({ folder, path: nativePath(k, p.f, p.i) }).catch(() => ({ exists: false, isDirectory: false }));
+      return exists.exists ? p : undefined;
+    }));
+    return pieces.filter((p): p is NonNullable<typeof p> => !!p);
+  }
+  const c = await cacheStore(k),
     keys = new Set((await c.keys()).map(r => r.url));
   return all(MODELS[k]).filter(p => keys.has(new URL(key(p.f, p.i)).href));
 }
@@ -28,6 +85,14 @@ export const whole = async (k: Kind) => {
   }
 };
 export const gone = async (k?: Kind) => {
+  const folder = nativeFolder();
+  if (folder) {
+    const kinds: Kind[] = k ? [k] : ['small', 'big'];
+    for (const kind of kinds)
+      for (const p of all(MODELS[kind]))
+        await ScopedStorage.deleteFile({ folder, path: nativePath(kind, p.f, p.i) }).catch(() => {});
+    return;
+  }
   for (const n of await caches.keys()) if (k ? n.startsWith(`brain-${k}-`) : n.startsWith('brain-')) await caches.delete(n);
 };
 
