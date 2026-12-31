@@ -50,6 +50,31 @@ jobs:
           npx cap ls android
           grep -R -q 'capacitor-scoped-storage' android/app/src/main/assets/capacitor.plugins.json
 
+      - name: Declare Android camera and microphone permissions
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          manifest = Path("android/app/src/main/AndroidManifest.xml")
+          text = manifest.read_text()
+          permissions = [
+              '    <uses-permission android:name="android.permission.CAMERA" />',
+              '    <uses-permission android:name="android.permission.RECORD_AUDIO" />',
+              '    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />',
+              '    <uses-feature android:name="android.hardware.camera" android:required="false" />',
+              '    <uses-feature android:name="android.hardware.microphone" android:required="false" />',
+          ]
+          missing = [line for line in permissions if line not in text]
+          if missing:
+              marker = "    <application"
+              if marker not in text:
+                  raise SystemExit("Could not locate application element in AndroidManifest.xml")
+              text = text.replace(marker, "\\n".join(missing) + "\\n" + marker, 1)
+              manifest.write_text(text)
+          for permission in ("android.permission.CAMERA", "android.permission.RECORD_AUDIO"):
+              if permission not in manifest.read_text():
+                  raise SystemExit(f"Missing required permission: {permission}")
+          PY
+
       - name: Set up Java 21
         uses: actions/setup-java@v4
         with:
