@@ -1,6 +1,6 @@
 // The window "Who does the thinking?": over the internet, or on this device, downloaded once.
 import { able } from './brain';
-import { fill, gone, MODELS, whole, type Kind } from './stock';
+import { chooseDataFolder, selectedDataFolder, fill, gone, MODELS, whole, type Kind } from './stock';
 export type Mind = 'net' | Kind;
 declare const __BUILD__: string;
 const ALL = 'avatar-mind-all',
@@ -42,7 +42,25 @@ export async function choice({
   const box = $<HTMLDialogElement>('thinker'),
     list = $('brains'),
     say = $('brain-say');
-  const KINDS: Kind[] = phone ? ['small'] : ['small', 'big'],
+  if (/Android/i.test(navigator.userAgent)) {
+    const folder = document.createElement('button');
+    folder.type = 'button';
+    folder.className = 'less wide';
+    const currentFolder = selectedDataFolder();
+    folder.textContent = currentFolder ? `Download folder: ${currentFolder.name || 'selected'}` : 'Choose download folder (keeps model files outside the APK)';
+    folder.onclick = async () => {
+      try {
+        const picked = await chooseDataFolder();
+        folder.textContent = `Download folder: ${picked.name || 'selected'}`;
+        say.textContent = 'New model downloads will be saved in this folder. Previously downloaded browser data is not moved automatically.';
+      } catch (e) {
+        console.warn('folder', e);
+        say.textContent = 'Folder selection was cancelled or unavailable. Existing downloads are unchanged.';
+      }
+    };
+    list.before(folder);
+  }
+  const KINDS: Kind[] = ['small', 'big'],
     here = new Set<Kind>(); // here: with voices and people, not only the model
   let mind: Mind = 'net',
     busy: { k: Kind; stop: AbortController; part: number } | undefined,
@@ -67,8 +85,8 @@ export async function choice({
       `Works without internet, and nothing you say is sent. It can also see you through the camera. Simpler answers. One download with all people and voices.`,
     ],
     big: [
-      'On this device, smart',
-      `The same with better answers and better eyes. For a good computer. One download with all people and voices.`,
+      'On this device, large model',
+      `Larger and more demanding (1.31 GB). Intended for computers and supported tablets; unavailable on phones.`,
     ],
   };
   function choose(m: Mind, fresh = false) {
@@ -159,7 +177,7 @@ export async function choice({
           got = m === 'net' || here.has(m),
           loading = busy?.k === m;
         row.className = 'brain';
-        Object.assign(pick, { type: 'button', role: 'radio', ariaChecked: String(mind === m), disabled: m !== 'net' && !can });
+        Object.assign(pick, { type: 'button', role: 'radio', ariaChecked: String(mind === m), disabled: m !== 'net' && (!can || (phone && m === 'big')) });
         pick.append(
           Object.assign(document.createElement('b'), { textContent: TEXT[m][0] }),
           Object.assign(document.createElement('span'), { textContent: TEXT[m][1] }),
@@ -186,12 +204,12 @@ export async function choice({
             x,
           );
           row.append(p);
-        } else if (m !== 'net' && can) {
+        } else if (m !== 'net' && (can || (phone && m === 'big'))) {
           const b = Object.assign(document.createElement('button'), {
             type: 'button',
             className: got ? 'less' : 'main wide',
-            textContent: got ? 'Delete the download' : `Download (${gb(MODELS[m].size + (get(ALL) || here.size ? 0 : REST))})`,
-            disabled: !!busy,
+            textContent: phone && m === 'big' ? 'Available on supported tablets / computers' : got ? 'Delete the download' : `Download (${gb(MODELS[m].size + (get(ALL) || here.size ? 0 : REST))})`,
+            disabled: !!busy || (phone && m === 'big'),
           });
           b.onclick = async () => {
             if (!got) return void load(m);
