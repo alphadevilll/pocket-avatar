@@ -35,8 +35,8 @@ jobs:
         run: |
           cat > capacitor.config.json <<'EOF'
           {
-            "appId": "com.alphadevilll.pocketavatar",
-            "appName": "Pocket Avatar",
+            "appId": "com.alphadevilll.pocketavatar.custom",
+            "appName": "Pocket Avatar Custom",
             "webDir": "app-dist",
             "android": {
               "allowMixedContent": false
