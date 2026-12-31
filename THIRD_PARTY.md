@@ -1,6 +1,6 @@
 # What this is made of
 
-Pocket Avatar stands on the work of others. All of it may be used commercially.
+Pocket Avatar stands on the work of others. All of it may be used commercially (for the optional brain see the note under the table).
 
 | Part | From | Licence | Changed? |
 |---|---|---|---|
@@ -11,8 +11,9 @@ Pocket Avatar stands on the work of others. All of it may be used commercially.
 | Ready voices (`speech/`) | [nano-edge-tts](https://huggingface.co/drmhse/nano-edge-tts-standalone) by drmhse with the voices of [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) by hexgrad | Apache 2.0 | stored in half precision; some voices have other names |
 | Reading rules, word lists | [misaki](https://github.com/hexgrad/misaki) by hexgrad, [g2p_en](https://github.com/Kyubyong/g2p) by Kyubyong Park | Apache 2.0 | rules written anew in JavaScript |
 | Tokenizer, tagger | spaCy en_core_web_sm, Explosion AI | MIT | converted |
-| Copy of your own voice | [Pocket TTS](https://github.com/kyutai-labs/pocket-tts) by Kyutai, as [ONNX by vidalmaxime](https://huggingface.co/maxime/pocket-tts-18m-onnx), loaded from there | CC BY 4.0 | no |
-| Cleaning a recording (`speech/clean/`) | [DeepFilterNet 3](https://github.com/Rikorose/DeepFilterNet) | MIT or Apache 2.0 | no |
+| Copy of your own voice | [Pocket TTS](https://github.com/kyutai-labs/pocket-tts) by Kyutai, as [ONNX by vidalmaxime](https://huggingface.co/maxime/pocket-tts-18m-onnx), loaded from there | CC BY 4.0 | one file packed again so that the copy sounds closer (`speech/speak-*.onnx`) |
+| Brain for the device, only if the visitor downloads it | [LFM2.5-VL-450M](https://huggingface.co/onnx-community/LFM2.5-VL-450M-ONNX) and [LFM3-VL-2B](https://huggingface.co/onnx-community/LFM3-VL-2B-ONNX) by Liquid AI, as ONNX by onnx-community, loaded from there | LFM Open License v1.0, see below | no |
+| Runs that brain | [transformers.js](https://github.com/huggingface/transformers.js) by Hugging Face | Apache 2.0 | no |
 | Listening | [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) by Telegram, trained on YODAS v3 (CC BY 3.0), and [Silero VAD](https://github.com/snakers4/silero-vad), loaded from there | Apache 2.0, MIT | no |
 | Base of the example app | [gnm-live-face](https://github.com/chengboonrong/gnm-live-face) by Chris Cheng | MIT | changed |
 | Sounds to lips for the simple mouth | [HeadAudio, TalkingHead](https://github.com/met4citizen/TalkingHead) by Mika Suominen | MIT | no |
@@ -20,6 +21,8 @@ Pocket Avatar stands on the work of others. All of it may be used commercially.
 | Python in the browser | [Pyodide](https://github.com/pyodide/pyodide) 0.29.0, NumPy, OpenCV | MPL 2.0, BSD 3-Clause, Apache 2.0 | no |
 | MP4 files | [mp4-muxer](https://github.com/Vanilagy/mp4-muxer) by Vanilagy | MIT | no |
 | Pronunciations (`words.txt`) | CMU Pronouncing Dictionary, Carnegie Mellon University | BSD 2-Clause | changed |
+
+**The brain for the device is optional and has its own terms.** The LFM Open License v1.0 is free, also for business, for everybody whose yearly revenue is under 10 million US dollars; above that ask Liquid AI, or connect another language model (`openAI`, `server`, or your own function). Nothing of it is in this repository.
 
 **Voices.** The use of Pocket TTS must be lawful. Not allowed, among other things: copying a voice without the clear and lawful consent of its owner, and deception, such as passing off made speech as a real recording.
 
@@ -85,27 +88,6 @@ SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
 CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-
------ DeepFilterNet 3, speech/clean/*.onnx, unchanged (MIT or Apache License 2.0; the MIT text) -----
-The MIT License (MIT)
-Copyright (c) 2021 Hendrik Schröter
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of
-this software and associated documentation files (the "Software"), to deal in
-the Software without restriction, including without limitation the rights to
-use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software is furnished to do so,
-subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
-FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
-COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
-IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
-CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ----- MediaPipe Selfie Segmenter by Google, photo/m/cut.tflite, unchanged (Apache License 2.0, text in photo/LICENSE.txt) -----
 ```

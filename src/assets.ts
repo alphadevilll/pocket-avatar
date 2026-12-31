@@ -25,6 +25,10 @@ export const runtime = (of: keyof typeof CDN) => (base === HUB ? CDN[of] : asset
 /** One of the makers' own files; with a folder of your own from `makers/` in it. */
 export const maker = (of: keyof typeof MAKERS, file: string) => (base === HUB ? MAKERS[of] + file : asset(`makers/${of}/${file}`));
 
+/** A model on Hugging Face that somebody asked for by name; with a folder of your own from `makers/brain/` in it. */
+export const hub = (repo: string, rev: string, file: string) =>
+  base === HUB ? `https://huggingface.co/${repo}/resolve/${rev}/${file}` : asset(`makers/brain/${repo.split('/')[1]}/${file}`);
+
 /** Starts a thread and tells it the address, before anything else. A thread may not come from another website, but it may import from one. */
 export function crew(program: string) {
   const far = new URL(program, location.href).origin !== location.origin,

@@ -164,6 +164,20 @@ export async function file(name: Name, got: (bytes: number) => void): Promise<Ui
   return bytes;
 }
 
+/** Everything the ready-made people need (what an own photo needs is there since it was made) into the browser's store, so that it works without a connection. */
+export async function stock(share: (part: number) => void, stop: AbortSignal) {
+  const names = [...new Set<Name>([...NAMES, 'one', 'one_', ...(Object.keys(OWNS) as Name[])])],
+    all = names.reduce((a, n) => a + about(n)[1], 0);
+  let sum = 0;
+  for (const n of names) {
+    if (stop.aborted) return;
+    await file(n, b => {
+      sum += b;
+      share(sum / all);
+    });
+  }
+}
+
 /** The light drawing network leaves lips a little open; they are pressed this much more for it. */
 export const FIRM = +((globalThis as any).firm ?? 0.03);
 /** The big files are in the browser's store from an earlier visit. */

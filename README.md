@@ -42,6 +42,8 @@ Open **[darlow.me/avatar](https://darlow.me/avatar)** on your phone or computer.
 - Pick one of 38 characters, or take a photo of yourself
 - Choose from 41 voices, mix two, or record your own
 - Press **Talk** and have a conversation, or type something and save the video
+- **Go offline:** download a brain once, switch on airplane mode, and keep talking
+- **Let it see you:** switch the camera on during a talk and show it something. The pictures never leave your device
 - The people you make stay in your browser. Hold one down to remove it
 - Put it on your Home Screen, and it is an app
 
@@ -100,7 +102,7 @@ npm run app      # the whole app, as on darlow.me/avatar
 npm run build:app      # app-dist/ goes on any web space, no server needed
 ```
 
-The models come from Hugging Face. To load nothing from anywhere else, fetch them first (about 800 MB; a visitor only loads what is used):
+The models come from Hugging Face. To load nothing from anywhere else, fetch them first (about 800 MB, and with `BRAIN=small` in front 0.3 GB more; a visitor only loads what is used):
 
 ```bash
 npm run assets -- app/public/files
@@ -113,10 +115,21 @@ With the library instead of the app: `useAssets('/files/')` before the first ava
 
 Pocket Avatar is the face, the voice and the ears. The thinking is yours to choose:
 
+- **On the visitor's own device,** with no server and no key: `onDevice()`, see below
 - **On your own computer:** [Ollama](https://ollama.com), LM Studio, llama.cpp: `openAI({ url, model })`
 - **Any service** that speaks the OpenAI format, such as OpenRouter. Do not put a key into a public page; use the next one
 - **A small server of your own:** [`brain/worker.mjs`](brain/worker.mjs) runs on Cloudflare, keeps the key off the page, and answers with Gemma 4 unless you say otherwise; when a model is busy the next one takes over: `server(url)`
 - **Your own function:** `brain: async (said, past) => 'an answer'`
+
+**On the device** the brain is downloaded once (0.3 GB, or 1.3 GB for a smarter one with `big: true`) and kept in the browser. Then nothing said or shown is sent anywhere, and it works in airplane mode:
+
+```js
+const brain = onDevice({ name: 'Mara', role });          // { big: true } for a good computer
+await brain.load(part => (bar.value = part));            // ask first: it is a big download
+const talk = await avatar.converse({ brain });
+```
+
+It can see as well: `onDevice({ look: () => createImageBitmap(video) })` gives it what your camera element shows at that moment. The models are LFM2.5-VL-450M and LFM3-VL-2B by Liquid AI. They are free, also for business, up to 10 million dollars of yearly revenue; [all terms](THIRD_PARTY.md). A phone needs a fairly recent browser and about 2 GB of free memory; the app goes back to your other brain by itself if that was too much.
 
 **A personality** is a few sentences, for each avatar its own. The app has a tab for it; in code it goes to the brain:
 
@@ -152,13 +165,14 @@ What a visitor loads, once (it is kept for the next visit):
 | The first words in a ready voice | 33 MB more |
 | The first photo of your own | 135 MB more |
 | The first conversation | 35 MB more |
+| A brain for the device, only if you ask for it | 0.3 or 1.3 GB more |
 | Every person you make | about 6 MB, kept in your browser |
 
 ## Is it really private?
 
 The photo, the recording of your voice and what the microphone hears are worked on in your browser and kept there. There is no server to send them to. Load the page, switch on airplane mode, and it still works.
 
-In a conversation the *words* go, as text, to the language model you chose. If that one runs on your own computer, nothing leaves it at all.
+In a conversation the *words* go, as text, to the language model you chose. If that one runs on your own computer, or right in the browser with `onDevice()`, nothing leaves it at all. The camera only works with the brain in the browser, so no picture is ever sent.
 
 ## What it needs
 
@@ -191,6 +205,6 @@ A star helps others find it.
 
 ## Thanks
 
-Pocket Avatar stands on open work by Ampixa, Ant Group, Kuaishou, hexgrad, drmhse, Kyutai, vidalmaxime, Telegram, Hendrik Schröter, Chris Cheng, Mika Suominen, Callable, Google and many more. Who did what, with all licences: [THIRD_PARTY.md](THIRD_PARTY.md).
+Pocket Avatar stands on open work by Ampixa, Ant Group, Kuaishou, hexgrad, drmhse, Kyutai, vidalmaxime, Telegram, Liquid AI, Hugging Face, Chris Cheng, Mika Suominen, Callable, Google and many more. Who did what, with all licences: [THIRD_PARTY.md](THIRD_PARTY.md).
 
 Made by [Steve Darlow](https://darlow.me).

@@ -27,7 +27,13 @@
         <p id="state" role="status"><i></i><span></span></p>
         <p id="you"></p>
         <p id="reply" aria-live="polite"></p>
-        <div class="two"><button id="skip">Skip</button><button id="bye">End</button></div>
+        <div class="two three">
+          <button id="eye" aria-pressed="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 6h10a2 2 0 0 1 2 2v2.500l4.500-2.800v8.600L16 13.500V16a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z" /></svg
+            ><span>Camera</span></button
+          ><button id="skip">Skip</button><button id="bye">End</button>
+        </div>
         <p class="small" id="chat-note">
           AI answers can be wrong. Your voice stays on this device; only the words are sent to get an answer.
         </p>
@@ -105,7 +111,7 @@
           <button class="wide" id="role-no" hidden>Back to normal</button>
           <p class="small">
             Everybody can have their own, the ready-made people and yours. It is kept in this browser and used when you talk to them. It
-            goes along with your words to the language model chosen under Answers, so leave out anything private.
+            goes along with your words to whatever answers, so leave out anything private if that is not on this device.
           </p>
         </section>
         <section id="talk" role="tabpanel" aria-labelledby="t-talk" hidden>
@@ -137,7 +143,12 @@
           </p>
           <p>
             <b>What is sent:</b> only in a live talk, the words you say, as text, and the personality you wrote for whoever you talk to,
-            because the answers come from the language model chosen under Answers. If that one runs on this computer, they stay here too.
+            because the answers come from the language model chosen under Answers. If it thinks on this device (the line above the Talk
+            button), nothing is sent.
+          </p>
+          <p>
+            <b>The camera in a talk:</b> it only works with the brain on this device. The pictures go to that brain, are never sent and
+            never kept.
           </p>
           <p>
             <b>What is kept:</b> your people, their personalities and copied voices, in this browser only, until you delete them. Whoever
@@ -148,7 +159,8 @@
         <details class="credits">
           <summary>Answers</summary>
           <p>
-            To talk with it, choose a language model: anything that speaks the OpenAI chat format, for example
+            The easy way is the line above the Talk button: a brain for this device, downloaded once. Or choose a language model of your
+            own: anything that speaks the OpenAI chat format, for example
             <a href="https://ollama.com">Ollama</a> on this computer. Without a model name it is asked as a small answer service, like
             brain/worker.mjs.
           </p>
@@ -180,6 +192,13 @@
           </p>
         </details>
       </div>
+      <button id="mind" aria-haspopup="dialog">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm6.900 8h-3a14 14 0 0 0-1.200-5.400A7 7 0 0 1 18.900 11ZM12 5.100c.8 1 1.700 3 1.900 5.900h-3.800c.2-2.900 1.100-4.900 1.900-5.900ZM9.300 5.600A14 14 0 0 0 8.100 11h-3a7 7 0 0 1 4.200-5.400ZM5.100 13h3a14 14 0 0 0 1.200 5.400A7 7 0 0 1 5.100 13Zm6.900 5.900c-.8-1-1.700-3-1.900-5.900h3.800c-.2 2.900-1.100 4.900-1.900 5.900Zm2.700-.5a14 14 0 0 0 1.200-5.400h3a7 7 0 0 1-4.200 5.400Z"
+          /></svg
+        ><span></span>
+      </button>
       <button class="main wide" id="live">
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path
@@ -207,6 +226,22 @@
       </p>
       <div class="two"><button class="main" id="cam-go">Start</button><button id="cam-end">Close</button></div>
     </dialog>
+    <div id="peek" hidden>
+      <video playsinline muted aria-label="What it sees"></video
+      ><button id="turn" aria-label="Other camera">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            d="M12 5V2L7 6.500 12 11V8a5 5 0 0 1 4.600 7l1.600 1.600A7 7 0 0 0 12 5Zm0 11a5 5 0 0 1-4.600-7L5.800 7.400A7 7 0 0 0 12 19v3l5-4.500L12 13v3Z"
+          />
+        </svg>
+      </button>
+    </div>
+    <dialog id="thinker" aria-labelledby="brain-h">
+      <h2 id="brain-h">Who does the thinking?</h2>
+      <div id="brains" role="radiogroup" aria-labelledby="brain-h"></div>
+      <p class="small" id="brain-say" role="status"></p>
+      <button class="wide" id="brain-end">Close</button>
+    </dialog>
     <dialog id="mic" aria-labelledby="mic-say">
       <h2 id="mic-say">Read this aloud</h2>
       <blockquote id="mic-text"></blockquote>
@@ -219,6 +254,7 @@
         ><span>The recording stays on this device.</span>
       </p>
       <p id="mic-news" class="small" role="status">Somewhere quiet works best. Takes about 12 seconds.</p>
+      <div class="two" id="mic-compare" hidden><button id="mic-mine">My recording</button><button id="mic-redo">Record again</button></div>
       <label class="check"><input type="checkbox" id="mic-own" /> This is my own voice</label>
       <div class="two"><button class="main" id="mic-go" disabled>Start recording</button><button id="mic-end">Close</button></div>
     </dialog>

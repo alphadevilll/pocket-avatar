@@ -17,7 +17,7 @@ import type { Tell } from './speech/worker';
 import { STYLE } from './style';
 
 export { useAssets } from './assets';
-export { ARRIVED, openAI, persona, server, type Brain, type Turn, type Who } from './brains';
+export { ARRIVED, onDevice, openAI, persona, server, type Brain, type Turn, type Who } from './brains';
 export { missing } from './photo/able';
 
 export type Character = keyof typeof PEOPLE;

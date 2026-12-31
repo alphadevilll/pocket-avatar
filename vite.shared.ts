@@ -16,8 +16,17 @@ const light = {
     for (const f in files) if (/ort-wasm.*\.wasm$/.test(f)) delete files[f];
   },
 };
+/** transformers.js gets the runtime this project has anyway (src/brain/ort.ts). */
+const oneRuntime = {
+  name: 'one-runtime',
+  enforce: 'pre' as const,
+  resolveId: (id: string, from?: string) =>
+    id === 'onnxruntime-web/webgpu' && from?.includes('@huggingface/transformers')
+      ? new URL('./src/brain/ort.ts', import.meta.url).pathname
+      : null,
+};
 export const common = {
-  plugins: [silent, light],
-  worker: { format: 'es' as const, plugins: () => [silent, light] },
-  optimizeDeps: { exclude: ['@mediapipe/tasks-vision', 'onnxruntime-web'] },
+  plugins: [silent, light, oneRuntime],
+  worker: { format: 'es' as const, plugins: () => [silent, light, oneRuntime] },
+  optimizeDeps: { exclude: ['@mediapipe/tasks-vision', 'onnxruntime-web', '@huggingface/transformers'] },
 };

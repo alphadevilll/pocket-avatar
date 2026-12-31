@@ -1,13 +1,19 @@
 // Pocket TTS (Kyutai, CC BY 4.0) in the browser, on a thread of its own: a voice from some seconds of speech, and any
 // sentence in it. Models: its 18M version as ONNX, by vidalmaxime (CC BY 4.0). The recording never leaves this thread.
-import { runtime as from, maker, told as told_ } from '../assets';
 import * as ort from 'onnxruntime-web/wasm';
 import mjs from '../ort/ort-wasm-simd-threaded.mjs?url';
 import { readPieces, toPieces } from './pieces';
+import { runtime as from, asset, maker, told as told_ } from '../assets';
+import { colour, filter, needs, through } from './match';
 
 export type Ask =
   | { hear: Float32Array } // 24 kHz mono; asked of a thread of its own, which is closed again: together with the speaking part it needs more memory than there is
-  | { voice: string; known: Float32Array } // what was heard
+  | {
+      voice: string;
+      known: Float32Array;
+      tone?: Float32Array;
+      like?: { colour: Float32Array; text: string };
+    } // what was heard; what corrects its sound, or the recording's own colour to find that out with these words
   | { forget: string }
   | { say: string; voice: string; job: number; more?: boolean } // more: another piece of the same speech follows
   | { stop: true };
@@ -16,7 +22,7 @@ export type Tell =
   | { part: number }
   | { heard: Float32Array }
   | { ready: true }
-  | { voice: string }
+  | { voice: string; tone?: Float32Array }
   | { failed: string; job?: number }
   | { job: number; text: string }
   | { job: number; sound: Float32Array }
@@ -26,12 +32,14 @@ const FILES: Record<string, [number, string]> = {
   // bytes, SHA-256
   'bos_before_voice.npy': [2176, 'd97e3da56daa983e0413ba4ef0658f5a62882b3096ad55e8c84508924c5fc2d4'],
   'flow_lm_flow.onnx': [3402841, '328ad17e38feafd0f4bd23022d4c62d3066e826d1028305a7710a561aa2ff61d'],
-  'flow_lm_main_int8.onnx': [13321868, '64a79e04a020b0719eb8e2f21474d1b0ca9d8e94c14f7091bf57b8f787e3040a'],
+  'flow_lm_main_int8.onnx': [14497403, 'ec7f2ab073a5c458ed590afebaf486317c1b033002e0df378f956237ed2b2256'], // packed again by us (training/voice/pack.py): 8 bits as well, but the copies stay as alike as without any packing
   'mimi_decoder.onnx': [10806594, '93a0020ea8e55a51921bf3f2c49234b6aace265b13a8123e4af10dd6d1b352da'],
   'mimi_encoder.onnx': [39127272, 'd112b95bf28e6c9971fb1bfde5982b4fc11e89594367891ed6d5b736bb298c32'],
   'text_conditioner.onnx': [8194294, '48f1d6edfaebced28b110992625a29209eb96dd303ae70fed0538a50f59e62ec'],
   'tokenizer.model': [59339, 'd461765ae179566678c93091c5fa6f2984c31bbe990bf1aa62d92c64d91bc3f6'],
 };
+/** The one file of our own; the rest comes from its makers. */
+const HERE: Record<string, string> = { 'flow_lm_main_int8.onnx': 'speech/speak-ec7f2ab0.onnx' };
 const EAR = 'mimi_encoder.onnx',
   SMALL = 32,
   WIDE = 512,
@@ -58,7 +66,7 @@ function files<T extends string[]>(...names: T) {
 }
 async function file(name: string, add: (n: number) => void) {
   await told_;
-  const url = maker('voice', name),
+  const url = HERE[name] ? asset(HERE[name]) : maker('voice', name),
     [size, sum] = FILES[name],
     store = await self.caches?.open('speech-model').catch(() => undefined),
     kept = await store?.match(url);
@@ -82,6 +90,7 @@ async function file(name: string, add: (n: number) => void) {
     crypto.subtle &&
     Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), b => b.toString(16).padStart(2, '0')).join('');
   if (at !== size || (hash && hash !== sum)) throw new Error(`not ${name}`);
+  if (name in HERE) await store?.delete(maker('voice', name)).catch(() => {}); // the packing before
   await store?.put(url, new Response(bytes)).catch(() => {});
   return bytes;
 }
@@ -93,7 +102,9 @@ const next = (state: State, out: ort.InferenceSession.OnnxValueMapType) => {
 };
 /** The memory of the speaking part, with room for so many steps. */
 function room(steps: number, from?: State): State {
-  const state: State = { state_offset: from?.state_offset ?? new ort.Tensor('int64', new BigInt64Array(1), [1]) };
+  const state: State = {
+    state_offset: from?.state_offset ?? new ort.Tensor('int64', new BigInt64Array(1), [1]),
+  };
   for (let i = 0; i < LAYERS; i++) {
     const all = new Float32Array(2 * steps * WIDE),
       old = from?.[`state_cache_${i}`];
@@ -161,11 +172,23 @@ async function start() {
   );
   const [words, main, flow, decoder] = [await open(graphs[0]), await open(graphs[1]), await open(graphs[2]), await open(graphs[3])];
   tell({ ready: true });
-  return { bos: new Float32Array(bos.slice(128).buffer), pieces: readPieces(pieces), words, main, flow, decoder };
+  return {
+    bos: new Float32Array(bos.slice(128).buffer),
+    pieces: readPieces(pieces),
+    words,
+    main,
+    flow,
+    decoder,
+  };
 }
-const open = (graph: Uint8Array) => ort.InferenceSession.create(graph, { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
+const open = (graph: Uint8Array) =>
+  ort.InferenceSession.create(graph, {
+    executionProviders: ['wasm'],
+    graphOptimizationLevel: 'all',
+  });
 let engine: ReturnType<typeof start> | undefined;
-const voices = new Map<string, State>();
+const voices = new Map<string, State>(),
+  tones = new Map<string, Float32Array>();
 
 /** What the ear makes of a recording, in pieces of three seconds that begin two seconds early: exactly the same as all at once (app/test/earparts.py), with far less memory. */
 async function hear(sound: Float32Array) {
@@ -185,7 +208,7 @@ async function hear(sound: Float32Array) {
   }
   tell({ heard }, [heard.buffer]);
 }
-async function learn(name: string, heard: Float32Array) {
+async function learn({ voice: name, known: heard, tone, like }: Extract<Ask, { known: Float32Array }>) {
   const { bos, main } = await engine!;
   const all = new Float32Array(bos.length + heard.length),
     n = all.length / WIDE,
@@ -194,10 +217,28 @@ async function learn(name: string, heard: Float32Array) {
   all.set(heard, bos.length);
   next(
     state,
-    await main.run({ sequence: floats(new Float32Array(0), [1, 0, SMALL]), text_embeddings: floats(all, [1, n, WIDE]), ...state }),
+    await main.run({
+      sequence: floats(new Float32Array(0), [1, 0, SMALL]),
+      text_embeddings: floats(all, [1, n, WIDE]),
+      ...state,
+    }),
   );
   voices.set(name, state);
-  tell({ voice: name });
+  if (!tone && like)
+    try {
+      // the copy reads the same words; what it lacks next to the recording is added from now on
+      const x: Float32Array[] = [];
+      await say(like.text, name, 0, true, x);
+      const all = new Float32Array(x.reduce((n, p) => n + p.length, 0));
+      x.reduce((at, p) => (all.set(p, at), at + p.length), 0);
+      tone = needs(like.colour, colour(all)).map(v => 0.7 * v);
+      if (!tone.every(Number.isFinite)) tone = undefined;
+    } catch (e) {
+      console.warn('tone', e);
+    }
+  if (tone) tones.set(name, filter(tone));
+  else tones.delete(name);
+  tell({ voice: name, tone });
 }
 
 /** Sentences, joined while they are short enough for one breath of the model. */
@@ -221,8 +262,9 @@ export function parts(text: string, count: (t: string) => number, most: number) 
 
 let job = 0;
 const pause = () => new Promise(r => setTimeout(r));
-async function say(text: string, voice: string, mine: number, more?: boolean) {
-  if (job !== mine) return;
+async function say(text: string, voice: string, mine: number, more?: boolean, into?: Float32Array[]) {
+  // into: only for ourselves
+  if (!into && job !== mine) return;
   const { pieces, words, main, flow, decoder } = await engine!,
     base = voices.get(voice);
   if (!base) throw new Error('voice');
@@ -232,21 +274,31 @@ async function say(text: string, voice: string, mine: number, more?: boolean) {
   let first = true;
   for (let line of parts(text, x => toPieces(pieces, x).length, 50)) {
     line = line[0].toUpperCase() + line.slice(1) + (/[\p{L}\p{N}]$/u.test(line) ? '.' : '');
-    tell({ job: mine, text: line });
+    if (!into) tell({ job: mine, text: line });
+    const h = into ? undefined : tones.get(voice),
+      right = h && through(h);
     const ids = toPieces(pieces, line),
       after = line.split(' ').length <= 4 ? 5 : 3,
       long = Math.ceil((ids.length / 3 + 2) * 12.5);
     const state = room(known + ids.length + long + 2, base),
       mouth = mouthState();
-    const e = (await words.run({ token_ids: new ort.Tensor('int64', BigInt64Array.from(ids, BigInt), [1, ids.length]) })).embeddings;
+    const e = (
+      await words.run({
+        token_ids: new ort.Tensor('int64', BigInt64Array.from(ids, BigInt), [1, ids.length]),
+      })
+    ).embeddings;
     next(state, await main.run({ sequence: none, text_embeddings: e, ...state }));
     let last = floats(new Float32Array(SMALL).fill(NaN), [1, 1, SMALL]),
       end = -1,
       wait: Float32Array[] = [];
     for (let step = 0; step < long; step++) {
       if (step % 4 === 3) await pause(); // a stop can come in
-      if (job !== mine) return;
-      const out = await main.run({ sequence: last, text_embeddings: quiet, ...state });
+      if (!into && job !== mine) return;
+      const out = await main.run({
+        sequence: last,
+        text_embeddings: quiet,
+        ...state,
+      });
       if (end < 0 && step >= LEAST && (out.eos_logit.data[0] as number) > END) end = step;
       const noise = new Float32Array(SMALL);
       for (let i = 0; i < SMALL; i++) noise[i] = Math.sqrt(-2 * Math.log(1 - Math.random()) * HEAT) * Math.cos(2 * Math.PI * Math.random());
@@ -258,15 +310,23 @@ async function say(text: string, voice: string, mine: number, more?: boolean) {
       if (over || wait.length >= (first ? 3 : 10)) {
         const z = new Float32Array(wait.length * SMALL);
         wait.forEach((w, i) => z.set(w, i * SMALL));
-        const heard = await decoder.run({ latent: floats(z, [1, wait.length, SMALL]), ...mouth });
+        const heard = await decoder.run({
+          latent: floats(z, [1, wait.length, SMALL]),
+          ...mouth,
+        });
         next(mouth, heard);
-        const sound = new Float32Array(heard.audio.data as Float32Array);
-        tell({ job: mine, sound }, [sound.buffer]);
+        const sound = new Float32Array(heard.audio.data as Float32Array); // a copy
+        if (into) into.push(sound);
+        else {
+          const y = right ? right(sound) : sound;
+          tell({ job: mine, sound: y }, [y.buffer]);
+        }
         wait = [];
         first = false;
       }
       if (over) break;
     }
+    if (into) continue;
     const gap = new Float32Array(24000 * 0.2);
     tell({ job: mine, sound: gap }, [gap.buffer]);
   }
@@ -281,6 +341,7 @@ self.onmessage = ({ data }: MessageEvent<Ask>) => {
   }
   if ('forget' in data) {
     voices.delete(data.forget);
+    tones.delete(data.forget);
     return;
   }
   if ('hear' in data) {
@@ -293,7 +354,7 @@ self.onmessage = ({ data }: MessageEvent<Ask>) => {
     engine = undefined;
   }); // the next request tries again
   line = line
-    .then(() => ('say' in data ? say(data.say, data.voice, data.job, data.more) : learn(data.voice, data.known)))
+    .then(() => ('say' in data ? say(data.say, data.voice, data.job, data.more) : learn(data)))
     .catch(error => {
       console.warn(error);
       tell({ failed: String(error), ...('say' in data && { job: data.job }) });

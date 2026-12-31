@@ -1,4 +1,7 @@
-// Where the answers of a conversation come from. A brain is any function that gives text for text; here are two ready ones.
+// Where the answers of a conversation come from. A brain is any function that gives text for text; here are three ready ones.
+import { able, begin, end, say } from './brain/brain';
+import { fill, MODELS, whole, type Kind } from './brain/stock';
+import { care, rules, seeing, seen, shown, sum } from './brain/words';
 export type Turn = { q: string; a: string };
 /** said: what the visitor said; past: the last turns; stop: they began to speak again. Give lines as they come, the avatar speaks each at once. */
 export type Brain = (said: string, past: Turn[], stop: AbortSignal) => AsyncIterable<string> | Promise<string> | string;
@@ -73,6 +76,47 @@ export const openAI = ({
     }
     if (text.trim()) yield text.trim();
   };
+
+/** Thinks on the visitor's own device, with no server at all. The model (0.3 GB, or 1.3 GB with big) is downloaded once and kept in their
+ *  browser; begin with a click that says so, and wait for `load` before the talk. Needs WebGPU: `ready()` tells whether it can run here.
+ *  look: what the camera shows this moment, if the visitor switched one on; the picture stays on the device. The models are free for
+ *  everybody under 10 million dollars of yearly revenue, see THIRD_PARTY.md. */
+export function onDevice({ big = false, look, ...who }: { big?: boolean; look?: () => Promise<ImageBitmap | undefined> } & Who = {}) {
+  const kind: Kind = big ? 'big' : 'small';
+  const brain: Brain = async function* (said, past, stop) {
+    const hello = said === ARRIVED,
+      fixed = hello ? undefined : (care(said) ?? sum(said));
+    if (fixed) return void (yield fixed);
+    await begin(kind);
+    const picture = !hello && look && seeing(said) ? await look() : undefined;
+    let first = true;
+    for await (const line of say(
+      {
+        system: rules(who, !!picture),
+        past: past.slice(-4),
+        said: hello ? 'Say hello to me in one short sentence, as who you are.' : picture ? shown(said) : said,
+        look: picture,
+      },
+      stop,
+    )) {
+      const l = picture ? seen(line, first) : line;
+      if (l) yield l;
+      first = false;
+    }
+  };
+  return Object.assign(brain, {
+    /** Can this browser run it, and is it downloaded already? */
+    ready: async () => ({ able: await able(), here: await whole(kind) }),
+    /** Downloads what is missing and starts it. A broken download goes on where it stopped. */
+    async load(share: (part: number) => void = () => {}, stop: AbortSignal = new AbortController().signal) {
+      if (!(await able())) throw new Error('This browser cannot run a language model: it has no WebGPU with 16-bit numbers.');
+      await fill(kind, bytes => share(bytes / MODELS[kind].size), stop);
+      await begin(kind);
+    },
+    /** Gives its memory back; the download stays. */
+    end,
+  });
+}
 
 async function* texts(r: Response) {
   const reader = r.body!.pipeThrough(new TextDecoderStream()).getReader();

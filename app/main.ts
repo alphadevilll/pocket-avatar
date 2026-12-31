@@ -4,16 +4,19 @@ import { liveFace, signs, type Mouths } from '../src/face2d';
 import { createAudioLipsync, type AudioLipsync } from '../src/lipsync/audio';
 import type { VoiceModel } from '../src/lipsync/follow';
 import type { Ask, Tell } from '../src/speech/worker';
-import type { Clean } from '../src/speech/clean.worker';
 import * as keep from '../src/keep';
+import { colour } from '../src/speech/match';
+import * as own_brain from '../src/brain/brain';
+import { choice as minds } from '../src/brain/choice';
+import { care, LOOK, NOTHING, rules, seeing, seen, SHOW, shown, sum } from '../src/brain/words';
+import { FILES as NANO } from '../src/speech/nano/files';
 import { ears, listen, record, type Ear } from '../src/ear';
 import CAST from '../src/characters.json';
-import { asset, crew } from '../src/assets';
+import { asset, crew, runtime } from '../src/assets';
 import { ARRIVED, openAI, server, type Brain, type Who } from '../src/brains';
 import { credit } from '../src/credit';
 import speaking_ from '../src/speech/worker.ts?worker&url';
 import nano_ from '../src/speech/nano.ts?worker&url';
-import clean_ from '../src/speech/clean.worker.ts?worker&url';
 import READY from '../src/speech/voices.json';
 import type { PhotoAvatar, Step } from '../src/photo/photo';
 import type { PhotoLive } from '../src/photo/live';
@@ -1028,6 +1031,7 @@ async function main() {
         } else if ('ready' in data) load.hidden = true;
         else if ('voice' in data) {
           learnt.add(data.voice);
+          if (data.voice === fresh && data.tone) freshTone = data.tone;
           learned.get(data.voice)?.ok();
         } else if ('failed' in data && data.job === undefined) for (const l of learned.values()) l.no(new Error(data.failed));
         else hear(data);
@@ -1043,38 +1047,6 @@ async function main() {
     }
     speech.postMessage(a);
   };
-  /** 48 kHz in, 24 kHz out, without what is not speech and with some body: what comes back is what the copy is made from. The recording as it was if that does not work here. */
-  async function cleaned(x: Float32Array, how: (part: number) => void): Promise<Float32Array> {
-    const w = crew(clean_);
-    const y = await new Promise<Float32Array>((ok, no) => {
-      let late = 0;
-      const soon = () => {
-        clearTimeout(late);
-        late = window.setTimeout(() => no(new Error('no answer')), 20000);
-      };
-      soon();
-      w.onmessage = ({ data }: MessageEvent<Clean>) => {
-        soon();
-        if ('share' in data) how(data.share);
-        else if ('clean' in data) ok(data.clean);
-        else no(new Error(data.failed));
-      };
-      w.onerror = () => no(new Error('worker'));
-      w.postMessage(x);
-    })
-      .catch(e => {
-        console.warn('clean', e);
-        return x;
-      })
-      .finally(() => w.terminate());
-    const c = new OfflineAudioContext(1, Math.ceil(y.length / 2), 24000),
-      b = c.createBuffer(1, y.length, 48000),
-      s = new AudioBufferSourceNode(c, { buffer: b });
-    b.copyToChannel(y as Float32Array<ArrayBuffer>, 0);
-    s.connect(c.destination);
-    s.start();
-    return (await c.startRendering()).getChannelData(0).slice();
-  }
   async function mono(data: ArrayBuffer) {
     const heard = await new OfflineAudioContext(1, 1, 24000).decodeAudioData(data);
     if (heard.sampleRate === 24000 && heard.numberOfChannels === 1) return heard.getChannelData(0).slice();
@@ -1117,14 +1089,16 @@ async function main() {
     });
     return it;
   }
-  let fresh = ''; // the voice that is being copied
+  let fresh = '',
+    freshTone: Float32Array | undefined,
+    like: { colour: Float32Array; text: string } | undefined; // the voice that is being copied, how its sound is corrected, and what it is compared with
   async function learn(id: string) {
     for (let turn = 0; !learnt.has(id); turn++) {
       try {
         const known = isOwn(id) ? await heardOwn(id) : new Float32Array(0);
         return await new Promise<void>((ok, no) => {
           learned.set(id, { ok, no });
-          ask({ voice: id, known });
+          ask({ voice: id, known, tone: owns.find(v => v.id === id)?.tone, like: id === fresh ? like : undefined });
         });
       } catch (e) {
         // a phone gives memory back a little later than it is freed
@@ -1255,6 +1229,30 @@ async function main() {
     start.textContent = LABEL[to];
     start.disabled = !mine.checked;
     said.textContent = words;
+    compare.hidden = to !== 'ready';
+  };
+  // The recording can be heard next to the copy until the window is closed; it is not kept.
+  const compare = $('mic-compare'),
+    HELLO = 'Hello! This is my new avatar, and this is my own voice. Pretty wild, right?';
+  let recorded: Float32Array | undefined,
+    hush = () => {};
+  $('mic-mine').onclick = () => {
+    hush();
+    const c = new AudioContext({ sampleRate: 24000 }),
+      b = c.createBuffer(1, recorded!.length, 24000),
+      s = new AudioBufferSourceNode(c, { buffer: b });
+    b.copyToChannel(recorded as Float32Array<ArrayBuffer>, 0);
+    s.connect(c.destination);
+    s.start();
+    hush = () => {
+      hush = () => {};
+      void c.close().catch(() => {});
+    };
+    s.onended = () => hush();
+  };
+  $('mic-redo').onclick = () => {
+    hush();
+    void take(++taken);
   };
   $('clone').onclick = () => {
     if (speaking) quiet();
@@ -1268,6 +1266,8 @@ async function main() {
   };
   $('mic-end').onclick = () => mic.close();
   mic.onclose = () => {
+    hush();
+    recorded = undefined;
     taken++;
     give();
     far = () => {};
@@ -1288,7 +1288,7 @@ async function main() {
     said.textContent = 'Your browser asks for the microphone now. Choose Allow.';
     mute();
     const c = new AudioContext(),
-      from = await open({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true } });
+      from = await open({ audio: { echoCancellation: false, noiseSuppression: true, autoGainControl: true } });
     const off = () => {
       if (typeof from !== 'string') for (const t of from.getTracks()) t.stop();
       audioFor('playback');
@@ -1302,14 +1302,9 @@ async function main() {
     let sound: Float32Array = new Float32Array(0);
     try {
       void c.resume().catch(() => {});
-      taking_ = await record(
-        c,
-        from,
-        x => {
-          level.value = Math.min(1, 7 * x);
-        },
-        48000,
-      );
+      taking_ = await record(c, from, x => {
+        level.value = Math.min(1, 7 * x);
+      }); // as it was heard: a cleaner here (30 Dec) made people sound like somebody else
       if (now !== taken) return off();
       at('recording', 'Recording… read the text, then press Done.');
       await Promise.race([
@@ -1326,26 +1321,19 @@ async function main() {
     off();
     level.value = 0;
     if (now !== taken) return;
-    if (sound.some(v => Math.abs(v) > 0.002)) {
-      start.textContent = 'Cleaning…';
-      level.classList.add('far');
-      if (phone) rest(); // the face makes room
-      const how = (part: number) => {
-        if (now === taken) {
-          level.value = part;
-          said.textContent = `Taking out the background sound… ${Math.round(100 * part)}%`;
-        }
-      };
-      how(0.01);
-      sound = await cleaned(sound, how);
-      if (now !== taken) return;
-      level.classList.remove('far');
-      level.value = 0;
-    }
     const clear = tidy(sound);
     if (typeof clear === 'string') return at('start', clear);
     own = clear;
     fresh = `own-${Date.now().toString(36)}`;
+    freshTone = undefined;
+    like = {
+      colour: colour(clear),
+      text: $('mic-text')
+        .textContent!.split(/(?<=\.) /)
+        .filter((_, i) => i !== 1)
+        .join(' ')
+        .replace(/,[^,]*$/, '.'),
+    }; // most of what was read, for the copy to read too
     await copy(now);
   }
   /** Makes the copy, and says how far it is. */
@@ -1380,10 +1368,11 @@ async function main() {
       let n = 1,
         name = 'My voice';
       while (used.has(name)) name = `My voice ${++n}`;
-      const it = { id: fresh, name, at: Date.now() };
+      const it: keep.Voice = { id: fresh, name, at: Date.now(), tone: freshTone };
+      recorded = own;
       owns.unshift(it);
       voice = fresh;
-      own = undefined; // only the copy stays
+      own = like = undefined; // only the copy stays
       theirVoice();
       voices();
       void heardBy
@@ -1391,7 +1380,7 @@ async function main() {
         .then(x => keep.voice(it, x))
         .then(() => keep.stay(), full);
       level.value = 1;
-      at('ready', 'Your voice is ready.');
+      at('ready', 'Your voice is ready. Compare it with your recording. If they are not alike, record it again a bit closer.');
     } catch (e) {
       console.warn(e);
       if (now !== taken) return;
@@ -1409,7 +1398,7 @@ async function main() {
   /** The first words in one's own voice, from whoever is on the screen. */
   async function first() {
     step('talk');
-    await introduce((text.value = 'Hello! This is my new avatar, and this is my own voice. Pretty wild, right?'));
+    await introduce((text.value = HELLO));
   }
   /** Without the silence around it and at a steady loudness; or what is wrong with it. */
   function tidy(x: Float32Array): Float32Array | string {
@@ -1663,7 +1652,7 @@ async function main() {
     live = $<HTMLButtonElement>('live'),
     skip = $<HTMLButtonElement>('skip'),
     SAY = {
-      none: 'I can speak and listen, but nobody has told me yet where my answers come from. Open Answers at the bottom of this page.',
+      none: 'I can speak and listen, but I have no brain yet. Tap the line above the Talk button to give me one.',
       enough: 'I have talked a lot today, and now I need a rest. Come back tomorrow!',
       slow: 'Hold on, that was a lot at once. Give me a few seconds.',
       away: 'Sorry, I lost my thought. Could you say that again?',
@@ -1676,17 +1665,20 @@ async function main() {
     echoes = 0,
     thinking: AbortController | undefined,
     quietSince = 0,
-    parts_ = { ears: 0, voice: 0 },
+    parts_ = { ears: 0, voice: 0, brain: 0 },
     times: { q: string; a: string; first: number }[] = [];
   const show = (words: string, busy = false, off = false) => {
     state.lastElementChild!.textContent = words;
     state.className = busy ? 'busy' : off ? 'off' : '';
   };
-  const ready = () => parts_.ears === 1 && learnt.has(voice) && (isMe(who_) || good ? !!alive && !alive.gone : true);
+  const local = () => mind.local; // thinking on this device
+  const ready = () =>
+    parts_.ears === 1 && learnt.has(voice) && (!local() || parts_.brain === 1) && (isMe(who_) || good ? !!alive && !alive.gone : true);
   function idle() {
     if (!ear || speaking || thinking) return;
     skip.disabled = true;
     if (ready()) show(echo ? 'Your turn. I am listening.' : 'I am listening…');
+    else if (parts_.ears === 1 && learnt.has(voice) && local() && parts_.brain < 1) show('Waking up its brain on this device…', true);
     else if (parts_.ears === 1 && learnt.has(voice)) show(isMe(who_) ? 'Waking up your photo…' : `Waking up ${PEOPLE[who_].name}…`, true);
     else
       show(
@@ -1694,6 +1686,7 @@ async function main() {
         true,
       );
   }
+  let tired = 0; // the brain sleeps in when nobody talks for a while
   function hangUp(why?: string, again = 'Try again') {
     visit++;
     thinking?.abort();
@@ -1701,6 +1694,19 @@ async function main() {
     if (speaking) quiet();
     ear?.stop();
     ear = undefined;
+    void eye();
+    mind.trying(false);
+    clearTimeout(tired);
+    if (phone) {
+      own_brain.end();
+      parts_.brain = 0;
+    } else
+      tired = window.setTimeout(() => {
+        if (!ear) {
+          own_brain.end();
+          parts_.brain = 0;
+        }
+      }, 120e3); // room for other things
     rest();
     mute();
     audioFor('playback');
@@ -1811,6 +1817,27 @@ async function main() {
         while (mine === visit && !(parts_.ears === 1 && learnt.has(voice))) await wait(0.2);
         if (mine !== visit) return;
       }
+      const k = local();
+      if (k) {
+        mind.trying(true);
+        const awake = own_brain.begin(k).then(() => {
+          parts_.brain = 1;
+          idle();
+        });
+        awake.catch(e => {
+          console.warn(e);
+          parts_.brain = 0;
+          if (mine === visit)
+            hangUp(
+              `Thinking on this device does not start right now. Try again, or press End and choose Over the internet. (${String(e?.message ?? e).slice(0, 70)}, ${__BUILD__})`,
+            );
+        });
+        if (phone) {
+          idle();
+          await awake.catch(() => {});
+          if (mine !== visit) return;
+        }
+      }
       if (!isMe(who_)) {
         idle();
         await rouse();
@@ -1877,7 +1904,30 @@ async function main() {
   async function hail() {
     const id = who_,
       r = role_(),
-      ask = brain(self());
+      k = local();
+    if (k)
+      try {
+        await own_brain.begin(k);
+        let hi = '';
+        for await (const l of own_brain.say(
+          { system: rules(self(), false), past: [], said: 'Say hello to me in one short sentence, as who you are.', most: 40 },
+          AbortSignal.timeout(12000),
+        ))
+          hi ||= l;
+        if (!ear && phone) {
+          own_brain.end();
+          parts_.brain = 0;
+        }
+        if (hi && role_(id).role === r.role) {
+          setRole(id, { role: r.role, hi });
+          return hi;
+        }
+        return;
+      } catch (e) {
+        console.warn('hello', e);
+        return;
+      }
+    const ask = brain(self());
     if (!ask) return;
     try {
       let hi = '';
@@ -1961,7 +2011,7 @@ async function main() {
     const id = who_,
       go = $<HTMLButtonElement>('role-go');
     if (!role_().role) return void introduce('Hi! I am just being myself.');
-    if (!chosen()) return tell('Saved. To hear them answer, choose a language model under Answers.');
+    if (!chosen() && !local()) return tell('Saved. To hear them answer, they need a brain: tap the line above the Talk button.');
     out(); // while the tap still counts
     go.disabled = true;
     tell('Getting into character…');
@@ -1969,7 +2019,7 @@ async function main() {
     go.disabled = false;
     if (id !== who_ || ear) return;
     if (hi) return void introduce(hi);
-    tell('Saved, but the language model did not answer. See Answers.');
+    tell(local() ? 'Saved. They will say hello when you talk to them.' : 'Saved, but the language model did not answer. See Answers.');
   };
   $('role-no').onclick = () => {
     role.value = '';
@@ -1989,18 +2039,55 @@ async function main() {
     thinking?.abort();
     void answer(q);
   }
-  async function answer(q: string, known?: string) {
+  async function answer(q: string, known?: string, unasked = false) {
     const mine = visit,
       stop = (thinking = new AbortController()),
       asked = performance.now();
     let a = '';
-    you.textContent = `You: ${q}`;
+    you.textContent = unasked ? '' : `You: ${q}`;
     reply.textContent = '';
     show('Thinking…', true);
 
     async function* lines() {
       if (known) {
         yield (reply.textContent = a = known);
+        return;
+      }
+      const k = local();
+      if (k) {
+        const fixed = care(q) ?? sum(q);
+        if (fixed) {
+          yield (reply.textContent = a = fixed);
+          return;
+        }
+        try {
+          const look = eyes && seeing(q) ? await glance() : undefined;
+          if (look === 'dark') {
+            yield (reply.textContent = a = 'I cannot see anything right now. Your camera looks dark or covered.');
+            return;
+          }
+          let n = 0; // two sentences about a picture are enough
+          for await (const l of own_brain.say(
+            { system: rules(self(), !!look), past: past.slice(-4), said: look ? shown(q, side === 'environment') : q, look },
+            stop.signal,
+          )) {
+            const t = look ? seen(l, !a, side === 'environment') : l;
+            if (!t) continue;
+            if (!a && q === LOOK && !/^h(i|ey|ello)\b/i.test(t)) {
+              a = 'Oh hi, now I see you!';
+              yield a;
+            }
+            a += (a && ' ') + t;
+            reply.textContent = a;
+            yield t;
+            if (look && (++n === 2 || t === NOTHING)) break;
+          }
+          if (!a && !stop.signal.aborted) yield (reply.textContent = SAY.away);
+        } catch (e) {
+          if (stop.signal.aborted) return;
+          console.warn(e);
+          if (!a) yield (reply.textContent = SAY.away);
+        }
         return;
       }
       try {
@@ -2039,6 +2126,190 @@ async function main() {
     quietSince = performance.now();
     if (mine === visit) idle();
   }
+  // It can see: the camera during a talk. The pictures go to the brain on this device and nowhere else, so it needs that one.
+  const eyeB = $<HTMLButtonElement>('eye'),
+    peek = $('peek'),
+    seen_ = peek.querySelector('video')!,
+    turn = $<HTMLButtonElement>('turn');
+  let eyes: MediaStream | undefined,
+    side: 'user' | 'environment' = 'user',
+    opening = 0;
+  async function eye(on = false) {
+    const mine = ++opening;
+    for (const t of eyes?.getTracks() ?? []) {
+      t.onended = null;
+      t.stop();
+    }
+    eyes = undefined;
+    seen_.srcObject = null;
+    peek.hidden = true;
+    eyeB.ariaPressed = String(on);
+    if (!on) return;
+    const from = await open({ video: { facingMode: side, width: { ideal: 960 }, height: { ideal: 720 } } });
+    if (typeof from === 'string') {
+      eyeB.ariaPressed = 'false';
+      if (mine === opening) show(from);
+      return;
+    }
+    if (mine !== opening || !ear) {
+      for (const t of from.getTracks()) t.stop();
+      return;
+    }
+    eyes = from;
+    peek.classList.toggle('me', from.getVideoTracks()[0].getSettings().facingMode !== 'environment');
+    peek.hidden = false;
+    seen_.srcObject = from;
+    from.getVideoTracks()[0].onended = () => void eye();
+    await seen_.play().catch(() => {});
+    void navigator.mediaDevices.enumerateDevices().then(l => {
+      turn.hidden = l.filter(d => d.kind === 'videoinput').length < 2;
+    });
+    await wait(1); // until it is bright and sharp
+    while (mine === opening && eyes && (speaking || thinking)) await wait(0.2);
+    if (mine === opening && eyes && ear && ready()) {
+      alive?.react('think');
+      void answer(side === 'user' ? LOOK : SHOW, undefined, true);
+    }
+  }
+  /** What the camera shows this moment, small. */
+  async function glance() {
+    const w = seen_.videoWidth,
+      h = seen_.videoHeight;
+    if (!w) return;
+    const k = Math.min(1, (phone ? 384 : 448) / Math.max(w, h)),
+      c = document.createElement('canvas');
+    c.width = Math.round(w * k);
+    c.height = Math.round(h * k);
+    c.getContext('2d')!.drawImage(seen_, 0, 0, c.width, c.height);
+    // Nothing in it (covered, or not on yet): a small model would make something up.
+    const g = new OffscreenCanvas(16, 12).getContext('2d')!;
+    g.drawImage(c, 0, 0, 16, 12);
+    const d = g.getImageData(0, 0, 16, 12).data;
+    let lo = 255,
+      hi = 0;
+    for (let i = 1; i < d.length; i += 4) {
+      lo = Math.min(lo, d[i]);
+      hi = Math.max(hi, d[i]);
+    }
+    return hi - lo < 14 ? ('dark' as const) : createImageBitmap(c);
+  }
+  eyeB.onclick = () => {
+    if (!local()) return mind.open('To see you, they have to think on this device. Then the pictures never leave it.');
+    if (ear) void eye(!eyes);
+  };
+  turn.onclick = () => {
+    side = side === 'user' ? 'environment' : 'user';
+    void eye(true);
+  };
+
+  // Who does the thinking.
+  const NOTE = $('chat-note').textContent!;
+  const minded = () => {
+    const k = mind.local,
+      b = $('mind');
+    b.lastElementChild!.textContent = k
+      ? 'Thinks on this device, works offline'
+      : chosen()
+        ? 'Talk offline, or let it see you'
+        : 'Give it a brain: free and offline';
+    b.className = k ? 'own' : '';
+    $('chat-note').textContent = k
+      ? 'AI answers can be wrong. It listens, sees and thinks on this device. Nothing you say or show is sent.'
+      : NOTE;
+  };
+  /** Everything a talk needs besides the brain, so that it works without a connection: ears, voices, all the people, the face engine. */
+  async function others(share: (part: number) => void, stop: AbortSignal) {
+    const store_ = await caches.open('speech-model'),
+      jobs: (() => Promise<unknown>)[] = [],
+      halt = () => {
+        if (stop.aborted) throw new DOMException('stopped', 'AbortError');
+      };
+    for (const [f] of Object.values(NANO))
+      jobs.push(async () => {
+        const u = asset(`speech/${f}`);
+        if (!(await store_.match(u))) {
+          const a = await fetch(u);
+          if (!a.ok) throw new Error(`load ${f}`);
+          await store_.put(u, a);
+        }
+      });
+    for (const id of Object.keys(PEOPLE))
+      for (const f of [`${id}.jpg`, `${id}-big.jpg`, `${id}-idle.mp4`])
+        jobs.push(() =>
+          fetch(asset(`people/${f}`)).then(a => {
+            if (!a.ok) throw new Error(`load ${f}`);
+            return a.arrayBuffer();
+          }),
+        );
+    for (const id of Object.keys(VOICES)) jobs.push(() => fetch(asset(`say/${id}.m4a`)).then(a => a.arrayBuffer()));
+    const n = jobs.length;
+    let done = 0;
+    await Promise.all(
+      [0, 1, 2, 3].map(async () => {
+        for (let j; (j = jobs.shift());) {
+          halt();
+          await j();
+          share((0.25 * ++done) / n);
+        }
+      }),
+    );
+    await new Promise<void>((ok, no) => {
+      if (parts_.ears === 1) return ok();
+      ears(
+        p => {
+          parts_.ears = p;
+          share(0.25 + 0.1 * p);
+          if (p === 1) ok();
+        },
+        w => no(new Error(w)),
+      );
+      stop.addEventListener('abort', () => no(new DOMException('stopped', 'AbortError')), { once: true });
+    });
+    share(0.35);
+    const files = await import('../src/photo/files'),
+      { PY, RUN } = files;
+    if (!ear && !speaking) await files.stock(p => share(0.35 + 0.5 * p), stop);
+    halt();
+    // The programs, so that the service worker has all of them: this page's own, and those that come from elsewhere.
+    const slim = typeof (WebAssembly as { Suspending?: unknown }).Suspending === 'function' ? 'jspi' : 'asyncify',
+      list = [
+        ...(import.meta.env.DEV ? [] : ((await (await fetch(`${base}files.json`)).json()) as string[]).map(f => base + f)),
+        ...['', `.${slim}`].map(k => `${runtime('ort')}ort-wasm-simd-threaded${k}.wasm`),
+        ...RUN.map(([f]) => runtime(f.startsWith('vision') ? 'vision' : 'pyodide') + f),
+        asset('words.txt'),
+        ...PY.map(f => asset(`photo/py/${f}`)),
+      ];
+    for (const [i, u] of list.entries()) {
+      halt();
+      const a = await fetch(u);
+      if (!a.ok) throw new Error(`load ${u}`);
+      await a.arrayBuffer();
+      share(0.85 + (0.15 * (i + 1)) / list.length);
+    }
+  }
+  const mind = await minds({
+    phone,
+    others,
+    tell,
+    changed: (m, fresh) => {
+      minded();
+      if (m === 'net' || ear) {
+        own_brain.end();
+        parts_.brain = 0;
+      }
+      if (ear)
+        hangUp(
+          m === 'net'
+            ? 'Answers come from your language model now. Press Start.'
+            : fresh
+              ? 'Ready. Press Start, then Camera if it should see you.'
+              : 'It thinks on this device now. Press Start.',
+          'Start',
+        );
+    },
+  });
+  minded();
+  $('mind').onclick = () => mind.open();
   live.onclick = () => {
     soul();
     void call();

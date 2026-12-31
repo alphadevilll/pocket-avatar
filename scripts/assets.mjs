@@ -7,7 +7,7 @@ const to = process.argv[2] ?? 'app/public/files',
   HUB = 'https://huggingface.co/darlow/pocket-avatar',
   CDN = 'https://cdn.jsdelivr.net/';
 const list = (await (await fetch(`${HUB.replace('.co/', '.co/api/models/')}/tree/main?recursive=true`)).json())
-  .filter(f => f.type === 'file' && /^(photo|people|say|speech|words)/.test(f.path))
+  .filter(f => f.type === 'file' && /^(photo|people|say|speech|words)/.test(f.path) && !f.path.startsWith('speech/clean/'))
   .map(f => [f.path, `${HUB}/resolve/main/${f.path}`, f.size]);
 const more = (folder, files) => files.map(f => [`photo/run/${f}`, `${CDN}${folder}/${f}`]);
 list.push(
@@ -42,7 +42,6 @@ list.push(
   ...maker('voice', [
     'bos_before_voice.npy',
     'flow_lm_flow.onnx',
-    'flow_lm_main_int8.onnx',
     'mimi_decoder.onnx',
     'mimi_encoder.onnx',
     'text_conditioner.onnx',
@@ -50,6 +49,13 @@ list.push(
   ]),
   ...maker('ears', ['en-es-it-pt.tzf.gz', 'silero_vad.onnx.gz']),
 );
+// The brain for the device, only if you ask for it: BRAIN=small (0.3 GB), BRAIN=big (1.3 GB) or BRAIN=small,big.
+const { models } = JSON.parse(fs.readFileSync(new URL('../src/brain/files.json', import.meta.url), 'utf8'));
+for (const k of (process.env.BRAIN ?? '').split(',').filter(Boolean)) {
+  const { name, rev, files } = models[k];
+  for (const [f, [size]] of Object.entries(files))
+    list.push([`makers/brain/${name.split('/')[1]}/${f}`, `https://huggingface.co/${name}/resolve/${rev}/${f}`, size]);
+}
 let done = 0;
 await Promise.all(
   Array.from({ length: 6 }, async () => {

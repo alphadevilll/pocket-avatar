@@ -9,7 +9,7 @@ export type Person = { id: string; name: string; small: string; voice?: string; 
 /** Who somebody is, in the visitor's words, and how they say hello as that. */
 export type Role = { role?: string; hi?: string };
 /** A copied voice: what the voice model heard in the recording. The recording itself is not kept. */
-export type Voice = { id: string; name: string; at: number };
+export type Voice = { id: string; name: string; at: number; tone?: Float32Array }; // tone: what the copy needs to sound like the recording
 type Whole = { person: Person; photo?: Blob; made?: unknown };
 
 let db_: Promise<IDBDatabase> | undefined;
