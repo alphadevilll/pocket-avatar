@@ -925,7 +925,38 @@ async function main() {
     await video.play().catch(() => {});
     says.textContent = 'Put your face in the oval. Good light, no glasses.';
     go.disabled = false;
+    void sharp(stream.getVideoTracks()[0]);
   };
+  /** Portrait on a Mac or an iPhone and the effects on Windows blur the room, and the edge of the hair with it. Windows lets a page switch that off; Apple only lets
+   * the owner do it, so they are told where, and it goes away by itself once it is off. The photo can be taken either way: halo.ts cleans it. */
+  async function sharp(track: MediaStreamTrack) {
+    const now = () => (track.getSettings() as { backgroundBlur?: boolean }).backgroundBlur,
+      tip = $('cam-blur'),
+      ua = navigator.userAgent,
+      touch = navigator.maxTouchPoints > 1;
+    const show = (on: boolean) => {
+      if (on)
+        tip.lastElementChild!.textContent =
+          /iPhone|iPad/.test(ua) || (/Mac/.test(ua) && touch)
+            ? 'Your camera blurs the room. It looks better without: open Control Center, tap Video Effects, and turn off Portrait.'
+            : /Mac/.test(ua)
+              ? 'Your Mac blurs the room. It looks better without: click the green camera at the top of your screen and turn off Portrait.'
+              : 'Your camera blurs the room. It looks better without, so turn that off in the camera settings.';
+      else if (!tip.hidden) says.textContent = 'Blur is off. Much better!';
+      tip.hidden = !on;
+    };
+    tip.hidden = true;
+    let on = now();
+    if (on && ((track.getCapabilities?.() as { backgroundBlur?: boolean[] })?.backgroundBlur ?? []).includes(false))
+      await track.applyConstraints({ backgroundBlur: false } as MediaTrackConstraints).catch(() => {}); // a Mac says only [true] here
+    if (stream?.getVideoTracks()[0] !== track) return;
+    show((on = !!now()));
+    track.addEventListener('configurationchange', () => {
+      const n = !!now();
+      on = n === on ? !on : n;
+      show(on);
+    }); // some Safaris tell that it changed, but not to what
+  }
   go.onclick = async () => {
     const mine = ++taking,
       got: Blob[] = [];

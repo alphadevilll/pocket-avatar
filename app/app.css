@@ -531,6 +531,30 @@ dialog::backdrop {
   font-size: 64px;
   text-shadow: 0 2px 14px #000;
 }
+#cam-blur {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: #30d15822;
+  font-size: 16px;
+  line-height: 1.35;
+}
+#cam-blur[hidden] {
+  display: none;
+}
+#cam-blur svg {
+  flex: none;
+  width: 40px;
+}
+#cam-blur rect {
+  fill: #30d158;
+}
+#cam-blur path {
+  fill: #fff;
+}
 #cam-say {
   font-size: 19px;
   font-weight: 600;

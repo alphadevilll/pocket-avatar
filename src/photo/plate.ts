@@ -2,7 +2,7 @@
 // behind is continued under the head. The last drawing step (LOOK in light.ts) puts the two together.
 const S = 1024;
 /** Mean over a square around every spot. */
-function box(x: Float32Array, n: number, r: number) {
+export function box(x: Float32Array, n: number, r: number) {
   const y = new Float32Array(n * n),
     z = new Float32Array(n * n);
   for (let v = 0; v < n; v++) {
@@ -46,7 +46,7 @@ function box(x: Float32Array, n: number, r: number) {
   return z;
 }
 /** From a coarse picture (w across) to n across. */
-function grow(x: Float32Array, w: number, n: number) {
+export function grow(x: Float32Array, w: number, n: number) {
   const y = new Float32Array(n * n),
     h = x.length / w;
   for (let v = 0; v < n; v++) {
@@ -62,6 +62,35 @@ function grow(x: Float32Array, w: number, n: number) {
     }
   }
   return y;
+}
+/** An outline (n across) that follows the edges in the picture: a guided filter on the brightness, r wide. */
+export function edge(I: Float32Array, p: Float32Array, r: number, fine = 0.0004) {
+  const n = Math.sqrt(I.length),
+    N = n * n,
+    mI = box(I, n, r),
+    mp = box(p, n, r),
+    II = box(
+      I.map(v => v * v),
+      n,
+      r,
+    ),
+    Ip = box(
+      I.map((v, i) => v * p[i]),
+      n,
+      r,
+    ),
+    a = new Float32Array(N),
+    b = new Float32Array(N);
+  for (let i = 0; i < N; i++) {
+    a[i] = (Ip[i] - mI[i] * mp[i]) / (II[i] - mI[i] * mI[i] + fine);
+    b[i] = mp[i] - a[i] * mI[i];
+  }
+  const A = box(a, n, r),
+    B = box(b, n, r);
+  return I.map((v, i) => {
+    const x = Math.min(1, Math.max(0, (A[i] * v + B[i] - 0.1) / 0.8));
+    return x * x * (3 - 2 * x);
+  });
 }
 export type Plate = { behind: Uint8Array<ArrayBuffer>; loose: Uint8Array<ArrayBuffer> };
 /** photo: the face picture, 1024 x 1024 RGBA; who: how surely a spot belongs to the person, any size (w across).
@@ -88,31 +117,7 @@ export function plate(photo: Uint8Array, who: Float32Array, w: number): Plate | 
       const o = (v * 2 * S + u * 2) * 4;
       for (const q of [o, o + 4, o + 4 * S, o + 4 * S + 4]) I[i] += (0.3 * photo[q] + 0.59 * photo[q + 1] + 0.11 * photo[q + 2]) / 1020;
     }
-  const r = 6,
-    mI = box(I, n, r),
-    mp = box(p, n, r),
-    II = box(
-      I.map(v => v * v),
-      n,
-      r,
-    ),
-    Ip = box(
-      I.map((v, i) => v * p[i]),
-      n,
-      r,
-    ),
-    a = new Float32Array(N),
-    b = new Float32Array(N);
-  for (let i = 0; i < N; i++) {
-    a[i] = (Ip[i] - mI[i] * mp[i]) / (II[i] - mI[i] * mI[i] + 0.0004);
-    b[i] = mp[i] - a[i] * mI[i];
-  }
-  const A = box(a, n, r),
-    B = box(b, n, r),
-    cut = I.map((v, i) => {
-      const x = Math.min(1, Math.max(0, (A[i] * v + B[i] - 0.1) / 0.8));
-      return x * x * (3 - 2 * x);
-    });
+  const cut = edge(I, p, 6);
   // what is surely behind: some way off the person, so that loose hair and shadows are not taken for background
   const near = box(
       cut.map(v => (v > 0.03 ? 1 : 0)),

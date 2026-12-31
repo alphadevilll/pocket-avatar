@@ -4,6 +4,7 @@
 // equal 2D ones, half precision , which Safari needs and all browsers like; networks leave the memory after use.
 import nets_worker_ from './nets.worker.ts?worker&url';
 import { FaceLandmarker, FilesetResolver, ImageSegmenter } from '@mediapipe/tasks-vision';
+import { halo, sharper, type Halo } from './halo';
 import { looks, type Pack, type Told } from './light';
 import {
   about,
@@ -195,11 +196,10 @@ export class PhotoAvatar {
     return face?.length ? new Float32Array(face.flatMap(p => [p.x, p.y, p.z])) : null;
   }
 
-  /** Where the person is in the face picture (1024 x 1024 RGB), by Google's small selfie model; none if that does not work here. */
-  private async person(big: Uint8Array): Promise<{ of: Float32Array; w: number } | undefined> {
-    let s: ImageSegmenter | undefined;
+  /** Where the person is in a picture (RGB), by Google's small selfie model; none if that does not work here. */
+  private async person(rgb: Uint8Array, w = 1024, h = w): Promise<{ of: Float32Array; w: number } | undefined> {
     try {
-      s = await ImageSegmenter.createFromOptions(await FilesetResolver.forVisionTasks(runtime('vision').replace(/\/$/, '')), {
+      this.cut ??= await ImageSegmenter.createFromOptions(await FilesetResolver.forVisionTasks(runtime('vision').replace(/\/$/, '')), {
         baseOptions: { modelAssetBuffer: await file('cut', () => {}), delegate: 'CPU' },
         runningMode: 'IMAGE',
         outputConfidenceMasks: true,
@@ -207,24 +207,42 @@ export class PhotoAvatar {
       });
       const all = new ImageData(512, 512),
         d = all.data;
-      for (let v = 0, j = 0; v < 512; v++)
+      for (let v = 0, j = 0; v < 512; v++) {
+        const y0 = Math.floor((v * h) / 512),
+          y1 = Math.max(y0 + 1, Math.floor(((v + 1) * h) / 512));
         for (let u = 0; u < 512; u++, j += 4) {
-          const o = (v * 2048 + u * 2) * 3;
-          for (let c = 0; c < 3; c++) d[j + c] = (big[o + c] + big[o + 3 + c] + big[o + 3072 + c] + big[o + 3075 + c]) / 4;
+          const x0 = Math.floor((u * w) / 512),
+            x1 = Math.max(x0 + 1, Math.floor(((u + 1) * w) / 512)),
+            k = (x1 - x0) * (y1 - y0);
+          let r = 0,
+            g = 0,
+            b = 0;
+          for (let y = y0; y < y1; y++)
+            for (let x = x0; x < x1; x++) {
+              const o = (y * w + x) * 3;
+              r += rgb[o];
+              g += rgb[o + 1];
+              b += rgb[o + 2];
+            }
+          d[j] = r / k;
+          d[j + 1] = g / k;
+          d[j + 2] = b / k;
           d[j + 3] = 255;
         }
-      const m = s.segment(all).confidenceMasks!.at(-1)!,
+      }
+      const m = this.cut.segment(all).confidenceMasks!.at(-1)!,
         of = m.getAsFloat32Array().slice(),
-        w = m.width;
+        wide = m.width;
       m.close();
-      return { of, w };
+      return { of, w: wide };
     } catch (e) {
       console.warn('person', e);
       return undefined;
-    } finally {
-      s?.close();
     }
   }
+  private cut?: ImageSegmenter;
+  /** What was measured around the person in the last photo: whether the camera had blurred the room. */
+  blurred?: Halo;
 
   /** Learns a photo. Fails with 'face' if there is no clear face. */
   async photo(from: Blob, own?: Own, open?: Blob, light = true, made?: Made) {
@@ -232,7 +250,7 @@ export class PhotoAvatar {
     this.one = undefined;
     const t = performance.now();
     this.tell('face', 0);
-    const pixels = async (b: Blob) => {
+    const pixels = async (b: Blob, look = false) => {
       const shot = await createImageBitmap(b, { colorSpaceConversion: 'none', premultiplyAlpha: 'none', imageOrientation: 'from-image' }),
         c = new OffscreenCanvas(shot.width, shot.height),
         g = c.getContext('2d')!;
@@ -244,10 +262,14 @@ export class PhotoAvatar {
         rgb[j + 1] = data[i + 1];
         rgb[j + 2] = data[i + 2];
       }
+      if (look) {
+        const who = await this.person(rgb, c.width, c.height);
+        this.blurred = who && halo(rgb, c.width, c.height, who.of, who.w);
+      }
       return this.py.array(rgb, 'uint8', [c.height, c.width, 3]);
     };
     this.avatar?.destroy();
-    const first = await pixels(from);
+    const first = await pixels(from, (light || !!made) && !own && !open);
     try {
       this.avatar = this.py.WebAvatar(first, this.kw);
     } catch (e) {
@@ -345,7 +367,8 @@ export class PhotoAvatar {
       this.norms = undefined;
       this.look = undefined;
       const views = this.avatar.looks(looks(net)) as { big: Uint8Array },
-        who = await this.person(views.big);
+        seen = await this.person(views.big),
+        who = seen && this.blurred?.done ? sharper(views.big, seen) : seen;
       this.one = (await this.work({
         read: { look, ...views, who, kp_t: t?.kp_t, smile, open: second, lean: navigator.maxTouchPoints > 1 },
       })) as Told;
@@ -382,6 +405,8 @@ export class PhotoAvatar {
         }
       this.home();
     }
+    this.cut?.close();
+    this.cut = undefined;
     const [bytes, w, h] = this.avatar.image().toJs();
     this.pic = { rgb: bytes, w, h };
     this.maps = this.avatar.putback_maps();
